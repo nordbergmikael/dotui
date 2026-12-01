@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from spotify_auth import SpotifyAuthError, SpotifyAuthManager
+
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_FRAME_BYTES = 2 * 1024 * 1024  # 2 MiB safety cap per message
 MAX_TEXT_LEN = 300
@@ -597,6 +599,9 @@ class SpotuiBridge:
         self._wake = threading.Event()
         self._data_dir: str = ""
         self._ws_endpoint: str = ""
+        self._auth = SpotifyAuthManager(
+            on_status_change=lambda status: self.emit({"event": "web_auth", "data": status})
+        )
 
     def _stdout_emit(self, payload: dict[str, Any]) -> None:
         line = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
@@ -735,6 +740,32 @@ class SpotuiBridge:
             self._send_soloist({"type": "command", "command": "get_queue", "limit": limit})
             return
 
+        if action == "web_configure":
+            self._auth.configure(
+                client_id_override=str(msg.get("clientId", "") or ""),
+                redirect_port=int(msg.get("redirectPort") or 8888),
+            )
+            return
+
+        if action == "web_set_client_id":
+            self._auth.save_client_id(str(msg.get("clientId", "") or ""))
+            return
+
+        if action == "web_login":
+            try:
+                self._auth.start_login()
+            except SpotifyAuthError as exc:
+                self.emit({"event": "command_error", "message": bound_text(str(exc), 200)})
+            return
+
+        if action == "web_cancel_login":
+            self._auth.cancel_login()
+            return
+
+        if action == "web_logout":
+            self._auth.logout()
+            return
+
     def _force_reconnect(self) -> None:
         with self._ws_lock:
             ws = self._ws
@@ -848,6 +879,7 @@ class SpotuiBridge:
                 self._wake.wait(1.0)
 
     def run(self) -> None:
+        self.emit({"event": "web_auth", "data": self._auth.status()})
         worker = threading.Thread(target=self._ws_loop, daemon=True)
         worker.start()
         try:
