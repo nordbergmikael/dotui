@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
@@ -22,110 +23,187 @@ Column {
   readonly property int positionMs: service ? Math.max(0, Number(service.positionMs) || 0) : 0
   readonly property int volume: service ? Math.max(0, Math.min(100, Number(service.volume) || 0)) : 0
   readonly property string repeatMode: service ? String(service.repeatMode || "off") : "off"
+  readonly property string vizMode: service ? String(service.visualizerMode || "bars") : "off"
+  readonly property string artUrl: service && service.trackArtUrl ? String(service.trackArtUrl) : ""
 
   spacing: Style.space(10)
 
-  // Track artwork + metadata + active device badge
-  Row {
+  // Track artwork + metadata + subtle ambient cover glow + PipeWire format pill
+  Item {
     width: parent.width
-    spacing: Style.space(12)
+    implicitHeight: heroRow.implicitHeight + Style.space(8)
+    height: implicitHeight
+    clip: true
 
-    BorderSurface {
-      width: Style.space(64)
-      height: Style.space(64)
-      radius: Style.spacing.labelGap
-      color: Style.normalFillFor(root.foreground, Commons.Color.accent)
-      borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+    // Subtle blurred album-art atmosphere behind hero (0px extra height)
+    Image {
+      id: glowSource
+      anchors.fill: parent
+      visible: false
+      asynchronous: true
+      sourceSize: Qt.size(48, 48)
+      fillMode: Image.PreserveAspectCrop
+      source: root.service && root.service.ambientGlow ? root.artUrl : ""
+    }
 
-      SizedImage {
-        anchors.fill: parent
-        anchors.margins: Style.space(2)
-        crop: true
-        url: root.service && root.service.trackArtUrl ? root.service.trackArtUrl : ""
-        visible: url !== ""
-      }
+    MultiEffect {
+      anchors.fill: parent
+      source: glowSource
+      visible: !!(root.service && root.service.ambientGlow && root.artUrl !== "" && !Style.reduceMotion)
+      opacity: visible && glowSource.status === Image.Ready ? 0.16 : 0.0
+      blurEnabled: true
+      blur: 1.0
+      blurMax: 48
+      saturation: 0.35
 
-      PlainText {
-        anchors.centerIn: parent
-        visible: !root.service || !root.service.trackArtUrl
-        text: "󰝚"
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.displayLarge
+      Behavior on opacity {
+        NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
       }
     }
 
-    Column {
-      width: parent.width - Style.space(76)
+    Row {
+      id: heroRow
+      anchors.left: parent.left
+      anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(3)
+      spacing: Style.space(12)
 
-      PlainText {
-        width: parent.width
-        text: root.hasTrack ? root.service.trackTitle : (root.strings ? root.strings.t("player.nothingPlaying") : "Nothing playing")
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.subtitle
-        font.bold: true
-        elide: Text.ElideRight
-      }
+      BorderSurface {
+        width: Style.space(64)
+        height: Style.space(64)
+        radius: Style.spacing.labelGap
+        color: Style.normalFillFor(root.foreground, Commons.Color.accent)
+        borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
 
-      PlainText {
-        width: parent.width
-        text: root.service && root.service.trackArtist ? root.service.trackArtist : ""
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-        elide: Text.ElideRight
-        visible: text !== ""
-      }
+        SizedImage {
+          anchors.fill: parent
+          anchors.margins: Style.space(2)
+          crop: true
+          url: root.artUrl
+          visible: url !== ""
+          opacity: url !== "" ? 1.0 : 0.0
 
-      PlainText {
-        width: parent.width
-        text: root.service && (root.service.trackAlbum || root.service.contextName)
-          ? (root.service.trackAlbum || root.service.contextName)
-          : ""
-        color: root.dimmer
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        elide: Text.ElideRight
-        visible: text !== ""
-      }
-
-      // Device status row
-      Row {
-        spacing: Style.space(6)
-        visible: !!(root.service && root.service.deviceName !== "")
+          Behavior on opacity {
+            NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+          }
+        }
 
         PlainText {
-          anchors.verticalCenter: parent.verticalCenter
-          text: root.service ? ("󰓃 " + root.service.deviceName) : ""
-          color: root.service && root.service.isActiveDevice ? Commons.Color.accent : root.dimmer
+          anchors.centerIn: parent
+          visible: root.artUrl === ""
+          text: "󰝚"
+          color: root.dim
           font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
+          font.pixelSize: Style.font.displayLarge
+        }
+      }
+
+      Column {
+        width: parent.width - Style.space(76)
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(3)
+
+        PlainText {
+          width: parent.width
+          text: root.hasTrack ? root.service.trackTitle : (root.strings ? root.strings.t("player.nothingPlaying") : "Nothing playing")
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.subtitle
+          font.bold: true
           elide: Text.ElideRight
         }
 
-        Button {
-          visible: !!(root.service && !root.service.isActiveDevice)
-          text: root.strings ? root.strings.t("player.activateDevice") : "Activate"
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          fontSize: Style.font.caption
-          bordered: true
-          horizontalPadding: Style.space(6)
-          verticalPadding: Style.space(2)
-          onClicked: if (root.service) root.service.activate()
+        PlainText {
+          width: parent.width
+          text: root.service && root.service.trackArtist ? root.service.trackArtist : ""
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          elide: Text.ElideRight
+          visible: text !== ""
+        }
+
+        PlainText {
+          width: parent.width
+          text: root.service && (root.service.trackAlbum || root.service.contextName)
+            ? (root.service.trackAlbum || root.service.contextName)
+            : ""
+          color: root.dimmer
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
+          visible: text !== ""
+        }
+
+        // Device status + PipeWire live format pill
+        Row {
+          spacing: Style.space(6)
+          visible: !!(root.service && (root.service.deviceName !== "" || root.service.audioFormatLabel !== ""))
+
+          PlainText {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !!(root.service && root.service.deviceName !== "")
+            text: root.service ? ("󰓃 " + root.service.deviceName) : ""
+            color: root.service && root.service.isActiveDevice ? Commons.Color.accent : root.dimmer
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+          }
+
+          BorderSurface {
+            visible: !!(root.service && root.service.showAudioFormat && root.service.audioFormatLabel !== "")
+            anchors.verticalCenter: parent.verticalCenter
+            implicitWidth: fmtText.implicitWidth + Style.space(8)
+            implicitHeight: fmtText.implicitHeight + Style.space(2)
+            radius: Style.cornerRadius
+            color: Style.normalFillFor(root.foreground, Commons.Color.accent)
+            borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+
+            PlainText {
+              id: fmtText
+              anchors.centerIn: parent
+              text: root.service ? String(root.service.audioFormatLabel || "") : ""
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Math.max(9, Style.font.caption - 1)
+              font.bold: true
+            }
+          }
+
+          Button {
+            visible: !!(root.service && !root.service.isActiveDevice)
+            text: root.strings ? root.strings.t("player.activateDevice") : "Activate"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            bordered: true
+            horizontalPadding: Style.space(6)
+            verticalPadding: Style.space(2)
+            onClicked: if (root.service) root.service.activate()
+          }
         }
       }
     }
   }
 
-  // Timeline seek slider + elapsed/total timestamps
+  // Real-time PipeWire visualizer (Bars / Stereo VU / Off) + seekbar
   Column {
     width: parent.width
-    spacing: Style.space(2)
+    spacing: Style.space(3)
     visible: root.hasTrack
+
+    AudioVisualizer {
+      width: parent.width
+      bar: root.bar
+      service: root.service
+      mode: root.vizMode
+      seekable: root.durationMs > 0
+      progress: root.durationMs > 0 ? Math.max(0, Math.min(1, (seekSlider.dragging ? seekSlider.liveValue : root.positionMs) / root.durationMs)) : 0
+      onSeekRequested: function(fraction) {
+        if (root.service && root.durationMs > 0) root.service.seek(Math.round(fraction * root.durationMs))
+      }
+      onCycleModeRequested: if (root.service) root.service.cycleVisualizerMode()
+    }
 
     PanelSlider {
       id: seekSlider
@@ -226,10 +304,10 @@ Column {
     }
   }
 
-  // Soloist volume row
+  // Soloist volume row + 1-click visualizer mode toggle
   Row {
     width: parent.width
-    spacing: Style.space(8)
+    spacing: Style.space(6)
 
     PlainText {
       anchors.verticalCenter: parent.verticalCenter
@@ -244,7 +322,7 @@ Column {
     PanelSlider {
       id: volSlider
       anchors.verticalCenter: parent.verticalCenter
-      width: parent.width - Style.space(62)
+      width: parent.width - Style.space(86)
       bar: root.bar
       minimum: 0
       maximum: 100
@@ -266,6 +344,23 @@ Column {
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
+    }
+
+    Button {
+      anchors.verticalCenter: parent.verticalCenter
+      iconText: root.vizMode === "vu" ? "󰓃" : (root.vizMode === "bars" ? "󰐰" : "󰐱")
+      selected: root.vizMode !== "off"
+      foreground: root.foreground
+      tooltipText: {
+        if (!root.strings) return ""
+        var label = root.vizMode === "vu"
+          ? root.strings.t("viz.modeVu")
+          : (root.vizMode === "bars" ? root.strings.t("viz.modeBars") : root.strings.t("viz.modeOff"))
+        return Sanitize.plainText(root.strings.t("viz.toggleTooltip").arg(label))
+      }
+      horizontalPadding: Style.space(4)
+      verticalPadding: Style.space(2)
+      onClicked: if (root.service) root.service.cycleVisualizerMode()
     }
   }
 }

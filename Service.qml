@@ -46,6 +46,28 @@ QtObject {
   property var queueItems: []
   property string lastError: ""
 
+  // Real-time PipeWire audio meter & format state
+  property var meterBars: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  property var meterPeaks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  property var meterMini: [0, 0, 0, 0]
+  property real vuLeft: 0
+  property real vuRight: 0
+  property real vuPeakLeft: 0
+  property real vuPeakRight: 0
+  property bool vuClipLeft: false
+  property bool vuClipRight: false
+  property string audioFormatLabel: ""
+
+  // Visual / CPU-control settings
+  property string visualizerMode: "bars"
+  property bool barVisualizer: true
+  property bool ambientGlow: true
+  property bool showAudioFormat: true
+  property bool reduceMotion: false
+  property bool _visualizerUserSet: false
+  property bool _lastMeterEnabled: false
+  property bool _lastMeterHighRate: false
+
   // Spotify Web API auth state
   property bool webHasClientId: false
   property string webClientId: ""
@@ -115,7 +137,36 @@ QtObject {
   function registerPanelOpen(isOpen) {
     openPanelCount = Math.max(0, openPanelCount + (isOpen ? 1 : -1))
     if (isOpen) updateInterpolatedPosition()
+    syncMeterState()
   }
+
+  function setReduceMotion(reduced) {
+    var next = !!reduced
+    if (next === reduceMotion) return
+    reduceMotion = next
+    syncMeterState()
+  }
+
+  function cycleVisualizerMode() {
+    _visualizerUserSet = true
+    if (visualizerMode === "bars") visualizerMode = "vu"
+    else if (visualizerMode === "vu") visualizerMode = "off"
+    else visualizerMode = "bars"
+    syncMeterState()
+  }
+
+  function syncMeterState(force) {
+    var needPanel = openPanelCount > 0 && visualizerMode !== "off"
+    var needBar = barVisualizer
+    var enabled = isPlaying && !reduceMotion && (needPanel || needBar)
+    var highRate = needPanel
+    if (!force && enabled === _lastMeterEnabled && highRate === _lastMeterHighRate) return
+    _lastMeterEnabled = enabled
+    _lastMeterHighRate = highRate
+    sendCommand({ action: "meter_configure", enabled: enabled, highRate: highRate })
+  }
+
+  onIsPlayingChanged: syncMeterState()
 
   function configure(settings) {
     if (!settings) return
@@ -144,6 +195,15 @@ QtObject {
         redirectPort: configRedirectPort
       })
     }
+
+    if (!_visualizerUserSet && settings.visualizerMode !== undefined) {
+      var vm = String(settings.visualizerMode || "bars").toLowerCase()
+      if (vm === "bars" || vm === "vu" || vm === "off") visualizerMode = vm
+    }
+    if (settings.barVisualizer !== undefined) barVisualizer = !!settings.barVisualizer
+    if (settings.ambientGlow !== undefined) ambientGlow = !!settings.ambientGlow
+    if (settings.showAudioFormat !== undefined) showAudioFormat = !!settings.showAudioFormat
+    syncMeterState()
   }
 
   function sendCommand(payload) {
@@ -460,6 +520,26 @@ QtObject {
       connectionReason = String(msg.reason || "")
       endpoint = String(msg.endpoint || "")
       if (connectionState === "connected") lastError = ""
+      if (connectionState === "disconnected") audioFormatLabel = ""
+      return
+    }
+
+    if (msg.event === "audio_meter" && msg.data && typeof msg.data === "object") {
+      var m = msg.data
+      if (Array.isArray(m.bars)) meterBars = m.bars
+      if (Array.isArray(m.peaks)) meterPeaks = m.peaks
+      if (Array.isArray(m.mini)) meterMini = m.mini
+      vuLeft = Number(m.vuL) || 0
+      vuRight = Number(m.vuR) || 0
+      vuPeakLeft = Number(m.vuPeakL) || 0
+      vuPeakRight = Number(m.vuPeakR) || 0
+      vuClipLeft = !!m.clipL
+      vuClipRight = !!m.clipR
+      return
+    }
+
+    if (msg.event === "audio_format" && msg.data && typeof msg.data === "object") {
+      audioFormatLabel = String(msg.data.label || "")
       return
     }
 
@@ -541,6 +621,7 @@ QtObject {
         clientId: root.configClientId,
         redirectPort: root.configRedirectPort
       })
+      root.syncMeterState(true)
     }
 
     onExited: function(exitCode) {

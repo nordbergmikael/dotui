@@ -30,7 +30,11 @@
       "wsEndpoint": "",
       "clientId": "",
       "redirectPort": 8888,
-      "volumeStep": 5
+      "volumeStep": 5,
+      "visualizerMode": "bars",
+      "barVisualizer": true,
+      "ambientGlow": true,
+      "showAudioFormat": true
     },
     "schema": [
       {
@@ -73,6 +77,39 @@
         "step": 1,
         "defaultValue": 5,
         "description": "Volume percentage change per mouse wheel step on the bar icon."
+      },
+      {
+        "key": "visualizerMode",
+        "type": "enum",
+        "label": "Panel audio visualizer",
+        "options": [
+          "bars",
+          "vu",
+          "off"
+        ],
+        "defaultValue": "bars",
+        "description": "Real-time PipeWire spectrum bars, stereo VU meter, or off (0% CPU)."
+      },
+      {
+        "key": "barVisualizer",
+        "type": "boolean",
+        "label": "Bar mini-EQ icon",
+        "defaultValue": true,
+        "description": "Show live 4-bar equalizer in the bar while playing. Turn off for 0% background CPU when panel is closed."
+      },
+      {
+        "key": "ambientGlow",
+        "type": "boolean",
+        "label": "Ambient cover glow",
+        "defaultValue": true,
+        "description": "Subtle blurred album-art glow behind Now Playing."
+      },
+      {
+        "key": "showAudioFormat",
+        "type": "boolean",
+        "label": "Show PipeWire audio format",
+        "defaultValue": true,
+        "description": "Display live stream sample rate and format beside the device name."
       }
     ]
   }

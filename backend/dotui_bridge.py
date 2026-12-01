@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from audio_meter import PipeWireAudioMeter
 from spotify_api import SpotifyApiClient, SpotifyApiError
 from spotify_auth import SpotifyAuthError, SpotifyAuthManager
 
@@ -606,6 +607,10 @@ class DotuiBridge:
             on_status_change=lambda status: self.emit({"event": "web_auth", "data": status})
         )
         self._api = SpotifyApiClient(self._auth)
+        self._meter = PipeWireAudioMeter(
+            emit_meter=lambda frame: self.emit({"event": "audio_meter", "data": frame}),
+            emit_format=lambda fmt: self.emit({"event": "audio_format", "data": fmt}),
+        )
 
     def _stdout_emit(self, payload: dict[str, Any]) -> None:
         line = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
@@ -768,6 +773,13 @@ class DotuiBridge:
 
         if action == "web_logout":
             self._auth.logout()
+            return
+
+        if action == "meter_configure":
+            self._meter.configure(
+                enabled=bool(msg.get("enabled", False)),
+                high_rate=bool(msg.get("highRate", False)),
+            )
             return
 
         if action in (
@@ -958,6 +970,7 @@ class DotuiBridge:
                     self.handle_action(msg)
         finally:
             self._stop.set()
+            self._meter.stop()
             self._force_reconnect()
             worker.join(timeout=2.0)
 

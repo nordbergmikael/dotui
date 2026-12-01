@@ -83,5 +83,10 @@
   "help.search": "/ · Search Spotify",
   "help.skip": "n / p · Next / previous track",
   "help.shuffleRepeat": "s · Shuffle · r · Repeat · a · Activate device",
-  "help.volume": "+ / - · Volume · ? · Toggle help · Esc · Back / close"
+  "help.volume": "+ / - · Volume · ? · Toggle help · Esc · Back / close",
+  "help.visualizer": "v · Cycle visualizer (Bars / VU / Off)",
+  "viz.modeBars": "Spectrum",
+  "viz.modeVu": "Stereo VU",
+  "viz.modeOff": "Visualizer off",
+  "viz.toggleTooltip": "Visualizer: %1 (click or press v)"
 }

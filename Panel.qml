@@ -35,10 +35,22 @@ Panel {
     if (svc && typeof svc.configure === "function") {
       svc.configure(root.settings || ({}))
     }
+    if (svc && typeof svc.setReduceMotion === "function") {
+      svc.setReduceMotion(Style.reduceMotion)
+    }
   }
 
   onSvcChanged: syncSettings()
   onSettingsChanged: syncSettings()
+
+  Connections {
+    target: Style
+    function onReduceMotionChanged() {
+      if (root.svc && typeof root.svc.setReduceMotion === "function") {
+        root.svc.setReduceMotion(Style.reduceMotion)
+      }
+    }
+  }
 
   onOpenedChanged: {
     if (svc && typeof svc.registerPanelOpen === "function") {
@@ -82,10 +94,48 @@ Panel {
     function prev(): void { if (root.svc) root.svc.prev() }
   }
 
+  Component {
+    id: miniEqComponent
+    Item {
+      width: Style.bar.iconCanvas
+      height: Style.bar.iconCanvas
+
+      Row {
+        anchors.centerIn: parent
+        spacing: 2
+        height: Style.bar.iconSize
+
+        Repeater {
+          model: 4
+          Item {
+            required property int index
+            readonly property var mini: root.svc && Array.isArray(root.svc.meterMini) ? root.svc.meterMini : []
+            readonly property real lvl: index < mini.length ? Math.max(0.15, Math.min(1.0, Number(mini[index]) || 0.15)) : 0.15
+            width: 2
+            height: parent.height
+
+            Rectangle {
+              anchors.bottom: parent.bottom
+              width: parent.width
+              height: Math.max(2, Math.round(parent.height * parent.lvl))
+              radius: 1
+              color: Commons.Color.accent
+
+              Behavior on height {
+                NumberAnimation { duration: Style.duration(70); easing.type: Easing.OutCubic }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   BarIconButton {
     id: barButton
     bar: root.bar
     text: "󰓇"
+    iconComponent: (root.isPlaying && root.svc && root.svc.barVisualizer && !Style.reduceMotion) ? miniEqComponent : null
     active: root.isPlaying
     activeColor: Commons.Color.accent
     dimmed: !root.isReady
@@ -181,6 +231,7 @@ Panel {
             else if (ch === "p") root.svc.prev()
             else if (ch === "s") root.svc.toggleShuffle()
             else if (ch === "r") root.svc.cycleRepeat()
+            else if (ch === "v") root.svc.cycleVisualizerMode()
             else if (ch === "a" && !root.svc.isActiveDevice) root.svc.activate()
             else if (ch === "+" || ch === "=") root.svc.adjustVolume(root.volumeStep)
             else if (ch === "-") root.svc.adjustVolume(-root.volumeStep)
@@ -221,6 +272,7 @@ Panel {
                 Components.PlainText { text: strings.t("help.search"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.skip"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.shuffleRepeat"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.visualizer"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.volume"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
               }
             }
