@@ -19,7 +19,7 @@ class FakeAuth:
     def __init__(self) -> None:
         self.calls: list[bool] = []
 
-    def get_access_token(self, force_refresh: bool = False) -> str:
+    def get_access_token(self, force_refresh: bool = False, failed_token: str = "") -> str:
         self.calls.append(force_refresh)
         return "tok_refreshed" if force_refresh else "tok_initial"
 

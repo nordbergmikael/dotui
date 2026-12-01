@@ -50,13 +50,8 @@ QtObject {
   property var meterBars: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   property var meterPeaks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   property var meterMini: [0, 0, 0, 0]
-  property real vuLeft: 0
-  property real vuRight: 0
-  property real vuPeakLeft: 0
-  property real vuPeakRight: 0
-  property bool vuClipLeft: false
-  property bool vuClipRight: false
   property string audioFormatLabel: ""
+  property double _lastVolumeWriteMs: 0
 
   // Visual / CPU-control settings
   property string visualizerMode: "bars"
@@ -149,9 +144,11 @@ QtObject {
 
   function cycleVisualizerMode() {
     _visualizerUserSet = true
-    if (visualizerMode === "bars") visualizerMode = "vu"
-    else if (visualizerMode === "vu") visualizerMode = "off"
-    else visualizerMode = "bars"
+    visualizerMode = (visualizerMode === "bars") ? "off" : "bars"
+    if (visualizerMode === "off") {
+      meterBars = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      meterPeaks = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    }
     syncMeterState()
   }
 
@@ -198,7 +195,7 @@ QtObject {
 
     if (!_visualizerUserSet && settings.visualizerMode !== undefined) {
       var vm = String(settings.visualizerMode || "bars").toLowerCase()
-      if (vm === "bars" || vm === "vu" || vm === "off") visualizerMode = vm
+      visualizerMode = (vm === "off") ? "off" : "bars"
     }
     if (settings.barVisualizer !== undefined) barVisualizer = !!settings.barVisualizer
     if (settings.ambientGlow !== undefined) ambientGlow = !!settings.ambientGlow
@@ -227,7 +224,8 @@ QtObject {
   function next() { sendCommand({ action: "next" }) }
   function prev() { sendCommand({ action: "prev" }) }
   function seek(ms) {
-    var clamped = Math.max(0, Math.min(durationMs > 0 ? durationMs : 0, Math.round(Number(ms) || 0)))
+    if (durationMs <= 0) return
+    var clamped = Math.max(0, Math.min(durationMs, Math.round(Number(ms) || 0)))
     basePositionMs = clamped
     baseTimestampMs = Date.now()
     positionMs = clamped
@@ -236,6 +234,7 @@ QtObject {
   function setVolume(vol) {
     var clamped = Math.max(0, Math.min(100, Math.round(Number(vol) || 0)))
     volume = clamped
+    _lastVolumeWriteMs = Date.now()
     sendCommand({ action: "set_volume", volume: clamped })
   }
   function adjustVolume(delta) {
@@ -526,15 +525,11 @@ QtObject {
 
     if (msg.event === "audio_meter" && msg.data && typeof msg.data === "object") {
       var m = msg.data
-      if (Array.isArray(m.bars)) meterBars = m.bars
-      if (Array.isArray(m.peaks)) meterPeaks = m.peaks
       if (Array.isArray(m.mini)) meterMini = m.mini
-      vuLeft = Number(m.vuL) || 0
-      vuRight = Number(m.vuR) || 0
-      vuPeakLeft = Number(m.vuPeakL) || 0
-      vuPeakRight = Number(m.vuPeakR) || 0
-      vuClipLeft = !!m.clipL
-      vuClipRight = !!m.clipR
+      if (openPanelCount > 0 && visualizerMode === "bars") {
+        if (Array.isArray(m.bars)) meterBars = m.bars
+        if (Array.isArray(m.peaks)) meterPeaks = m.peaks
+      }
       return
     }
 
@@ -583,8 +578,10 @@ QtObject {
       contextType = String(d.contextType || "")
       basePositionMs = Math.max(0, Number(d.positionMs) || 0)
       baseTimestampMs = Number(d.positionTimestampMs) > 0 ? Number(d.positionTimestampMs) : Date.now()
-      playbackSpeed = Number(d.speed) > 0 ? Number(d.speed) : 1.0
-      volume = Math.max(0, Math.min(100, Number(d.volume) || 0))
+      playbackSpeed = d.speed !== undefined ? Math.max(0, Number(d.speed) || 0) : 1.0
+      if (Date.now() - _lastVolumeWriteMs > 300) {
+        volume = Math.max(0, Math.min(100, Number(d.volume) || 0))
+      }
       shuffle = !!d.shuffle
       repeatMode = String(d.repeatMode || "off")
       queueItems = Array.isArray(d.queueItems) ? d.queueItems : []
@@ -627,6 +624,7 @@ QtObject {
     onExited: function(exitCode) {
       root.connectionState = "disconnected"
       root.connectionReason = "bridge_exited"
+      root._pendingAppend = ({})
       restartTimer.restart()
     }
   }

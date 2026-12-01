@@ -84,9 +84,8 @@
   "help.skip": "n / p · Nästa / föregående låt",
   "help.shuffleRepeat": "s · Blanda · r · Repetera · a · Aktivera enhet",
   "help.volume": "+ / - · Volym · ? · Visa hjälp · Esc · Tillbaka / stäng",
-  "help.visualizer": "v · Växla visualizer (Staplar / VU / Av)",
+  "help.visualizer": "v · Växla visualizer (Staplar / Av)",
   "viz.modeBars": "Spektrum",
-  "viz.modeVu": "Stereo VU",
   "viz.modeOff": "Visualizer av",
   "viz.toggleTooltip": "Visualizer: %1 (klicka eller tryck v)"
 }

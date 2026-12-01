@@ -4,7 +4,6 @@ import qs.Commons as Commons
 
 // Real-time PipeWire audio visualizer:
 // - "bars": 20 logarithmic spectrum bars with peak-hold caps + click/drag seeking
-// - "vu":   20-segment Stereo L/R VU meter with peak-hold and clip indicators
 // - "off":  collapsed (0px height, 0% CPU)
 Item {
   id: root
@@ -19,13 +18,10 @@ Item {
   signal cycleModeRequested()
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
-  readonly property color dim: Qt.darker(foreground, 1.5)
-  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property var bars: service && Array.isArray(service.meterBars) ? service.meterBars : []
   readonly property var peaks: service && Array.isArray(service.meterPeaks) ? service.meterPeaks : []
 
-  // Frequency spectrum and stereo L/R meters always read left-to-right.
+  // Frequency spectrum always reads left-to-right.
   LayoutMirroring.enabled: false
   LayoutMirroring.childrenInherit: true
 
@@ -101,79 +97,6 @@ Item {
           root.seekRequested(Math.max(0, Math.min(1, mouse.x / width)))
         }
       }
-    }
-  }
-
-  // Stereo L/R segmented VU meter mode (static 2 rows, zero per-frame recreation)
-  Item {
-    id: vuContainer
-    anchors.fill: parent
-    visible: root.mode === "vu"
-
-    readonly property real rowGap: Style.space(4)
-    readonly property real rowH: Math.max(8, (height - rowGap) / 2)
-    readonly property real labelW: Style.space(16)
-    readonly property real segAreaW: Math.max(20, width - labelW)
-    readonly property real segGap: Style.space(2)
-    readonly property real segW: Math.max(2, (segAreaW - segGap * 19) / 20)
-
-    Repeater {
-      model: ["L", "R"]
-
-      Item {
-        required property string modelData
-        required property int index
-
-        readonly property bool isLeft: index === 0
-        readonly property real chLevel: root.service ? (isLeft ? (Number(root.service.vuLeft) || 0) : (Number(root.service.vuRight) || 0)) : 0
-        readonly property real chPeak: root.service ? (isLeft ? (Number(root.service.vuPeakLeft) || 0) : (Number(root.service.vuPeakRight) || 0)) : 0
-        readonly property bool chClip: !!(root.service && (isLeft ? root.service.vuClipLeft : root.service.vuClipRight))
-
-        x: 0
-        y: Math.round(index * (vuContainer.rowH + vuContainer.rowGap))
-        width: vuContainer.width
-        height: vuContainer.rowH
-
-        PlainText {
-          x: 0
-          width: vuContainer.labelW
-          anchors.verticalCenter: parent.verticalCenter
-          text: parent.modelData
-          color: parent.chClip ? root.urgent : root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          font.bold: true
-        }
-
-        Repeater {
-          model: 20
-
-          Rectangle {
-            required property int index
-            readonly property bool lit: (index + 0.5) / 20.0 <= parent.chLevel
-            readonly property bool isPeak: parent.chPeak > 0.04 && Math.min(19, Math.floor(parent.chPeak * 20)) === index
-
-            x: Math.round(vuContainer.labelW + index * (vuContainer.segW + vuContainer.segGap))
-            y: Style.space(2)
-            width: Math.max(2, Math.floor(vuContainer.segW))
-            height: Math.max(4, parent.height - Style.space(4))
-            radius: Math.min(2, Style.cornerRadius)
-            color: {
-              if (!lit && !isPeak) return Qt.alpha(root.foreground, 0.10)
-              if (index >= 18) return root.urgent
-              if (index >= 14) return Commons.Color.accent
-              return Qt.alpha(root.foreground, isPeak ? 0.95 : 0.78)
-            }
-          }
-        }
-      }
-    }
-
-    MouseArea {
-      anchors.fill: parent
-      cursorShape: Qt.PointingHandCursor
-      acceptedButtons: Qt.LeftButton | Qt.RightButton
-      onClicked: root.cycleModeRequested()
     }
   }
 }

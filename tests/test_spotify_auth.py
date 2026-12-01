@@ -108,6 +108,65 @@ class TestSpotifyAuth(unittest.TestCase):
             self.assertFalse(tok.exists())
             self.assertFalse(mgr.status()["authenticated"])
 
+    def test_concurrent_refresh_only_calls_token_endpoint_once(self) -> None:
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.json"
+            tok = Path(tmp) / "tokens.json"
+            refresh_calls = 0
+            call_lock = threading.Lock()
+
+            def fake_token_http(url: str, form: dict[str, str]) -> tuple[int, dict]:
+                nonlocal refresh_calls
+                time.sleep(0.05)
+                with call_lock:
+                    refresh_calls += 1
+                    n = refresh_calls
+                if n > 1:
+                    # Simulate rotating refresh token rejection on duplicate call
+                    return 400, {"error": "invalid_grant"}
+                return 200, {
+                    "access_token": "acc_refreshed",
+                    "refresh_token": "ref_rotated",
+                    "expires_in": 3600,
+                }
+
+            mgr = auth.SpotifyAuthManager(
+                config_path=cfg,
+                tokens_path=tok,
+                opener=lambda _u: None,
+                token_http_fn=fake_token_http,
+            )
+            mgr.save_client_id("a1b2c3d4e5f6g7h8i9j0")
+            mgr._tokens = {
+                "access_token": "acc_expired",
+                "refresh_token": "ref_old",
+                "expires_at": int(time.time()) - 10,
+                "client_id": "a1b2c3d4e5f6g7h8i9j0",
+            }
+
+            results: list[str] = []
+            errors: list[Exception] = []
+
+            def worker() -> None:
+                try:
+                    results.append(mgr.get_access_token())
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=worker)
+            t2 = threading.Thread(target=worker)
+            t1.start()
+            t2.start()
+            t1.join(timeout=3.0)
+            t2.join(timeout=3.0)
+
+            self.assertEqual(errors, [])
+            self.assertEqual(results, ["acc_refreshed", "acc_refreshed"])
+            self.assertEqual(refresh_calls, 1)
+            self.assertTrue(mgr.status()["authenticated"])
+
 
 if __name__ == "__main__":
     unittest.main()

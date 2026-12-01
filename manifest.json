@@ -84,11 +84,10 @@
         "label": "Panel audio visualizer",
         "options": [
           "bars",
-          "vu",
           "off"
         ],
         "defaultValue": "bars",
-        "description": "Real-time PipeWire spectrum bars, stereo VU meter, or off (0% CPU)."
+        "description": "Real-time PipeWire spectrum bars or off (0% CPU)."
       },
       {
         "key": "barVisualizer",

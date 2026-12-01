@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
+import io
 import json
 import math
-import shutil
 import struct
 import subprocess
 import sys
@@ -50,40 +50,33 @@ class TestAudioMeter(unittest.TestCase):
         self.assertEqual(parsed["label"], "44.1 kHz · F32")
         self.assertEqual(parsed["rate"], 44100)
 
-    def test_analyzer_silence_spectrum_stereo_and_clip(self) -> None:
+    def test_analyzer_silence_spectrum_and_peaks_without_vu(self) -> None:
         for force_stdlib in (False, True):
             with self.subTest(force_stdlib=force_stdlib):
                 az = meter.AudioAnalyzer()
                 silence = b"\x00" * (1024 * meter.BYTES_PER_FRAME)
                 res = az.process_pcm(silence, force_stdlib=force_stdlib)
+                self.assertEqual(set(res.keys()), {"bars", "peaks", "mini"})
                 self.assertEqual(len(res["bars"]), 20)
+                self.assertEqual(len(res["peaks"]), 20)
                 self.assertEqual(len(res["mini"]), 4)
-                self.assertEqual(res["vuL"], 0.0)
-                self.assertEqual(res["vuR"], 0.0)
+                self.assertEqual(max(res["bars"]), 0.0)
 
                 # Low frequency (100 Hz) should energize low bars much more than high bars
-                low_pcm = _make_stereo_sine(100.0, n_frames=2048, amp_l=0.6, amp_r=0.0)
+                low_pcm = _make_stereo_sine(100.0, n_frames=2048, amp_l=0.6, amp_r=0.6)
                 res_low = az.process_pcm(low_pcm, force_stdlib=force_stdlib)
                 self.assertGreater(max(res_low["bars"][:5]), max(res_low["bars"][15:]))
-                self.assertGreater(res_low["vuL"], 0.5)
-                self.assertEqual(res_low["vuR"], 0.0)
 
                 # Peak-hold stays above bar when signal drops to silence
                 res_after = az.process_pcm(silence, dt=0.04, force_stdlib=force_stdlib)
-                self.assertGreater(res_after["vuPeakL"], res_after["vuL"])
+                self.assertGreater(max(res_after["peaks"][:5]), max(res_after["bars"][:5]))
 
-                # Clip detection on full-scale signal
-                clip_pcm = _make_stereo_sine(1000.0, n_frames=1024, amp_l=0.99, amp_r=0.2)
-                res_clip = az.process_pcm(clip_pcm, force_stdlib=force_stdlib)
-                self.assertTrue(res_clip["clipL"])
-                self.assertFalse(res_clip["clipR"])
-
-    def test_native_c_meter_stdin_test(self) -> None:
+    def test_native_c_meter_stdin_test_and_silence_fast_path(self) -> None:
         native_bin = ROOT / "backend" / "dotui-meter"
         if not native_bin.is_file():
             self.skipTest("native dotui-meter binary not compiled")
 
-        pcm = _make_stereo_sine(100.0, n_frames=4096, amp_l=0.99, amp_r=0.0)
+        pcm = _make_stereo_sine(100.0, n_frames=4096, amp_l=0.8, amp_r=0.8)
         proc = subprocess.run(
             [str(native_bin), "--fps", "25", "--stdin-test"],
             input=pcm,
@@ -93,12 +86,23 @@ class TestAudioMeter(unittest.TestCase):
         lines = [json.loads(l) for l in proc.stdout.decode("utf-8").splitlines() if l.strip()]
         self.assertGreaterEqual(len(lines), 1)
         data = lines[-1]["data"]
+        self.assertEqual(set(data.keys()), {"bars", "peaks", "mini"})
         self.assertEqual(len(data["bars"]), 20)
+        self.assertEqual(len(data["peaks"]), 20)
         self.assertEqual(len(data["mini"]), 4)
         self.assertGreater(max(data["bars"][:5]), max(data["bars"][15:]))
-        self.assertGreater(data["vuL"], 0.5)
-        self.assertEqual(data["vuR"], 0.0)
-        self.assertTrue(data["clipL"])
+
+        # Pure silence emits once (silence fast-path suppresses duplicate zero frames)
+        silence = b"\x00" * (16384 * meter.BYTES_PER_FRAME)
+        proc_silent = subprocess.run(
+            [str(native_bin), "--fps", "25", "--stdin-test"],
+            input=silence,
+            capture_output=True,
+            check=True,
+        )
+        silent_lines = [json.loads(l) for l in proc_silent.stdout.decode("utf-8").splitlines() if l.strip()]
+        self.assertEqual(len(silent_lines), 1)
+        self.assertEqual(max(silent_lines[0]["data"]["bars"]), 0.0)
 
         # Mini-only mode emits compact 4-bar payload only
         proc_mini = subprocess.run(
@@ -111,6 +115,42 @@ class TestAudioMeter(unittest.TestCase):
         self.assertGreaterEqual(len(mini_lines), 1)
         self.assertEqual(list(mini_lines[-1]["data"].keys()), ["mini"])
         self.assertEqual(len(mini_lines[-1]["data"]["mini"]), 4)
+
+    def test_live_mode_switch_writes_stdin_without_restarting_native_proc(self) -> None:
+        class _FakeProc:
+            def __init__(self) -> None:
+                self.stdin = io.StringIO()
+                self.terminated = False
+
+            def poll(self) -> None:
+                return None
+
+            def terminate(self) -> None:
+                self.terminated = True
+
+            def wait(self, timeout: float = 0.5) -> int:
+                return 0
+
+        pm = meter.PipeWireAudioMeter(emit_meter=lambda _d: None, emit_format=lambda _f: None)
+        fake = _FakeProc()
+        pm._enabled = True
+        pm._high_rate = False
+        pm._proc = fake  # type: ignore[assignment]
+        pm._proc_is_native = True
+
+        # Switch to high_rate -> writes "h\n" without terminating process
+        pm.configure(enabled=True, high_rate=True)
+        self.assertFalse(fake.terminated)
+        self.assertEqual(fake.stdin.getvalue(), "h\n")
+
+        # Switch back to mini -> writes "m\n" without terminating process
+        pm.configure(enabled=True, high_rate=False)
+        self.assertFalse(fake.terminated)
+        self.assertEqual(fake.stdin.getvalue(), "h\nm\n")
+
+        # Cleanup without spawning loop
+        pm._enabled = False
+        pm._proc = None
 
 
 if __name__ == "__main__":

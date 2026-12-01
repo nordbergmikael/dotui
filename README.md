@@ -79,6 +79,7 @@ omarchy plugin enable nordbergmikael.dotui --section right
 | `n` / `p` | Next / previous track |
 | `s` | Toggle shuffle |
 | `r` | Cycle repeat (`off` → `context` → `track`) |
+| `v` | Toggle spectrum visualizer (`Bars` / `Off`) |
 | `a` | Activate Soloist as the active Connect device |
 | `+` / `-` | Volume up / down |
 

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Real-time PipeWire audio analyzer for DotUI (spectrum bars, stereo VU, mini-EQ, format).
+"""Real-time PipeWire audio analyzer for DotUI (20-band spectrum bars, 4-bar mini-EQ, format).
 
-Captures raw stereo f32le PCM directly from Soloist's PipeWire stream node
-(`--target spotify`) ONLY while enabled and music is playing. Immediately
-terminates `pw-cat` when paused or disabled (0% idle CPU).
-
-Uses numpy FFT when installed, with a pure-Python stdlib Goertzel/RMS fallback.
+Uses the compiled native C binary (`backend/dotui-meter`) when present, switching
+between 25 FPS full bars and 12 FPS mini-only live over stdin without restarting
+the process. Falls back to `pw-cat` + numpy/stdlib FFT if `dotui-meter` is absent.
 """
 
 from __future__ import annotations
@@ -17,7 +15,6 @@ import shutil
 import struct
 import subprocess
 import threading
-import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -36,6 +33,7 @@ def _get_numpy() -> Any:
         except ImportError:
             _np_mod = None
     return _np_mod
+
 
 SAMPLE_RATE = 44100
 CHANNELS = 2
@@ -130,7 +128,7 @@ def _amp_to_norm(amp: float) -> float:
 
 
 class AudioAnalyzer:
-    """Computes smoothed 20-band log spectrum, peak-hold caps, 4-bar mini-EQ, and stereo VU."""
+    """Computes smoothed 20-band log spectrum, peak-hold caps, and 4-bar mini-EQ."""
 
     def __init__(self, num_bars: int = 20, sample_rate: int = SAMPLE_RATE) -> None:
         self.num_bars = num_bars
@@ -145,18 +143,21 @@ class AudioAnalyzer:
             math.sqrt(self._edges[i] * self._edges[i + 1])
             for i in range(num_bars)
         ]
+        self._tilts = [
+            1.0 + (i / max(1, num_bars - 1)) * 1.4
+            for i in range(num_bars)
+        ]
+        self._np_cache_key: tuple[int, int] | None = None
+        self._np_window: Any = None
+        self._np_bins: list[tuple[int, int]] = []
         self.reset()
 
     def reset(self) -> dict[str, Any]:
         self._bars = [0.0] * self.num_bars
         self._peaks = [0.0] * self.num_bars
-        self._vu_l = 0.0
-        self._vu_r = 0.0
-        self._vu_peak_l = 0.0
-        self._vu_peak_r = 0.0
-        return self._snapshot(False, False)
+        return self._snapshot()
 
-    def _snapshot(self, clip_l: bool, clip_r: bool) -> dict[str, Any]:
+    def _snapshot(self) -> dict[str, Any]:
         mini = []
         group = max(1, self.num_bars // 4)
         for i in range(4):
@@ -167,75 +168,66 @@ class AudioAnalyzer:
             "bars": [round(v, 3) for v in self._bars],
             "peaks": [round(v, 3) for v in self._peaks],
             "mini": mini,
-            "vuL": round(self._vu_l, 3),
-            "vuR": round(self._vu_r, 3),
-            "vuPeakL": round(self._vu_peak_l, 3),
-            "vuPeakR": round(self._vu_peak_r, 3),
-            "clipL": bool(clip_l),
-            "clipR": bool(clip_r),
         }
 
-    def _compute_raw_numpy(self, pcm_bytes: bytes) -> tuple[float, float, bool, bool, list[float]]:
+    def _ensure_numpy_tables(self, np: Any, n_frames: int) -> None:
+        key = (n_frames, self.sample_rate)
+        if self._np_cache_key == key:
+            return
+        self._np_cache_key = key
+        self._np_window = np.hanning(n_frames).astype(np.float32)
+        freqs = np.fft.rfftfreq(n_frames, d=1.0 / self.sample_rate)
+        max_bin = len(freqs)
+        bins: list[tuple[int, int]] = []
+        for i in range(self.num_bars):
+            lo = int(np.searchsorted(freqs, self._edges[i], side="left"))
+            hi = int(np.searchsorted(freqs, self._edges[i + 1], side="left"))
+            lo = max(1, min(lo, max_bin - 1))
+            if hi <= lo:
+                hi = min(max_bin, lo + 1)
+            bins.append((lo, hi))
+        self._np_bins = bins
+
+    def _compute_raw_numpy(self, pcm_bytes: bytes) -> list[float]:
         np = _get_numpy()
         samples = np.frombuffer(pcm_bytes, dtype="<f4")
         n_frames = len(samples) // 2
         if n_frames < 16:
-            return 0.0, 0.0, False, False, [0.0] * self.num_bars
+            return [0.0] * self.num_bars
         stereo = samples[: n_frames * 2].reshape(n_frames, 2)
-        left = stereo[:, 0]
-        right = stereo[:, 1]
+        mono = (stereo[:, 0] + stereo[:, 1]) * 0.5
+        if float(np.max(np.abs(mono))) < 1e-5:
+            return [0.0] * self.num_bars
 
-        rms_l = float(np.sqrt(np.mean(left * left)))
-        rms_r = float(np.sqrt(np.mean(right * right)))
-        clip_l = bool(float(np.max(np.abs(left))) >= 0.98)
-        clip_r = bool(float(np.max(np.abs(right))) >= 0.98)
-
-        mono = (left + right) * 0.5
-        window = np.hanning(n_frames)
-        spectrum = np.abs(np.fft.rfft(mono * window)) / (n_frames * 0.5)
-        freqs = np.fft.rfftfreq(n_frames, d=1.0 / self.sample_rate)
+        self._ensure_numpy_tables(np, n_frames)
+        fft_out = np.fft.rfft(mono * self._np_window)
+        power = fft_out.real * fft_out.real + fft_out.imag * fft_out.imag
+        scale = 1.0 / (n_frames * 0.5)
 
         raw_bars: list[float] = []
-        for i in range(self.num_bars):
-            lo, hi = self._edges[i], self._edges[i + 1]
-            mask = (freqs >= lo) & (freqs < hi)
-            if np.any(mask):
-                mag = float(np.sqrt(np.mean(spectrum[mask] ** 2)))
-            else:
-                idx = int(np.argmin(np.abs(freqs - self._centers[i])))
-                mag = float(spectrum[idx])
-            # Gentle perceptual high-frequency tilt so treble is visible alongside bass
-            tilt = 1.0 + (i / max(1, self.num_bars - 1)) * 1.4
-            raw_bars.append(_amp_to_norm(mag * tilt * 2.2))
-        return _amp_to_norm(rms_l), _amp_to_norm(rms_r), clip_l, clip_r, raw_bars
+        for i, (lo, hi) in enumerate(self._np_bins):
+            mag = float(np.sqrt(np.mean(power[lo:hi]))) * scale
+            raw_bars.append(_amp_to_norm(mag * self._tilts[i] * 2.2))
+        return raw_bars
 
-    def _compute_raw_stdlib(self, pcm_bytes: bytes) -> tuple[float, float, bool, bool, list[float]]:
+    def _compute_raw_stdlib(self, pcm_bytes: bytes) -> list[float]:
         n_frames = len(pcm_bytes) // BYTES_PER_FRAME
         if n_frames < 16:
-            return 0.0, 0.0, False, False, [0.0] * self.num_bars
+            return [0.0] * self.num_bars
         floats = struct.unpack(f"<{n_frames * 2}f", pcm_bytes[: n_frames * BYTES_PER_FRAME])
-        sum_l = 0.0
-        sum_r = 0.0
-        max_l = 0.0
-        max_r = 0.0
         mono: list[float] = []
         step = max(1, n_frames // 256)
-        for i in range(0, n_frames * 2, 2):
-            l_val = floats[i]
-            r_val = floats[i + 1]
-            sum_l += l_val * l_val
-            sum_r += r_val * r_val
-            al = abs(l_val)
-            ar = abs(r_val)
-            if al > max_l:
-                max_l = al
-            if ar > max_r:
-                max_r = ar
-            if ((i // 2) % step) == 0:
-                mono.append(0.5 * (l_val + r_val))
+        max_abs = 0.0
+        for i in range(0, n_frames * 2, 2 * step):
+            m = 0.5 * (floats[i] + floats[i + 1])
+            am = abs(m)
+            if am > max_abs:
+                max_abs = am
+            mono.append(m)
 
-        rms_l = math.sqrt(sum_l / n_frames)
-        rms_r = math.sqrt(sum_r / n_frames)
+        if max_abs < 1e-5:
+            return [0.0] * self.num_bars
+
         eff_rate = self.sample_rate / step
         m_len = len(mono)
 
@@ -254,23 +246,14 @@ class AudioAnalyzer:
                 s_prev = s
             power = max(0.0, s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2)
             mag = (2.0 * math.sqrt(power)) / m_len
-            tilt = 1.0 + (idx / max(1, self.num_bars - 1)) * 1.4
-            raw_bars.append(_amp_to_norm(mag * tilt * 2.2))
-        return _amp_to_norm(rms_l), _amp_to_norm(rms_r), max_l >= 0.98, max_r >= 0.98, raw_bars
+            raw_bars.append(_amp_to_norm(mag * self._tilts[idx] * 2.2))
+        return raw_bars
 
     def process_pcm(self, pcm_bytes: bytes, dt: float = 0.04, force_stdlib: bool = False) -> dict[str, Any]:
         if not force_stdlib and _get_numpy() is not None:
-            vu_l, vu_r, clip_l, clip_r, raw_bars = self._compute_raw_numpy(pcm_bytes)
+            raw_bars = self._compute_raw_numpy(pcm_bytes)
         else:
-            vu_l, vu_r, clip_l, clip_r, raw_bars = self._compute_raw_stdlib(pcm_bytes)
-
-        # Smooth VU levels (fast attack, smooth decay) + peak-hold
-        vu_decay = max(0.01, dt * 2.4)
-        vu_peak_decay = max(0.005, dt * 0.6)
-        self._vu_l = max(vu_l, self._vu_l - vu_decay) if vu_l < self._vu_l else (0.35 * self._vu_l + 0.65 * vu_l)
-        self._vu_r = max(vu_r, self._vu_r - vu_decay) if vu_r < self._vu_r else (0.35 * self._vu_r + 0.65 * vu_r)
-        self._vu_peak_l = max(self._vu_l, self._vu_peak_l - vu_peak_decay)
-        self._vu_peak_r = max(self._vu_r, self._vu_peak_r - vu_peak_decay)
+            raw_bars = self._compute_raw_stdlib(pcm_bytes)
 
         # Smooth spectrum bars + falling peak-hold caps
         bar_decay = max(0.01, dt * 3.0)
@@ -285,11 +268,11 @@ class AudioAnalyzer:
             self._bars[i] = max(0.0, min(1.0, cur))
             self._peaks[i] = max(self._bars[i], self._peaks[i] - peak_decay)
 
-        return self._snapshot(clip_l, clip_r)
+        return self._snapshot()
 
 
 class PipeWireAudioMeter:
-    """Supervises pw-cat capture ONLY when enabled, with adaptive FPS and zero idle CPU."""
+    """Supervises native dotui-meter (or pw-cat fallback) ONLY when enabled."""
 
     def __init__(
         self,
@@ -305,9 +288,23 @@ class PipeWireAudioMeter:
         self._high_rate = False
         self._stop = threading.Event()
         self._wake = threading.Event()
-        self._proc: subprocess.Popen[bytes] | None = None
+        self._proc: subprocess.Popen[Any] | None = None
+        self._proc_is_native: bool = False
         self._analyzer = AudioAnalyzer()
         self._thread: threading.Thread | None = None
+
+    def _send_native_mode_locked(self, high_rate: bool) -> bool:
+        proc = self._proc
+        if proc is None or not self._proc_is_native or proc.stdin is None:
+            return False
+        if proc.poll() is not None:
+            return False
+        try:
+            proc.stdin.write("h\n" if high_rate else "m\n")
+            proc.stdin.flush()
+            return True
+        except OSError:
+            return False
 
     def configure(self, enabled: bool, high_rate: bool) -> None:
         with self._lock:
@@ -319,8 +316,11 @@ class PipeWireAudioMeter:
                 self._stop.clear()
                 self._thread = threading.Thread(target=self._loop, daemon=True)
                 self._thread.start()
-            if (was_enabled and not self._enabled) or (self._enabled and was_high != self._high_rate and self._native_binary() is not None):
+            if was_enabled and not self._enabled:
                 self._terminate_proc_locked()
+            elif self._enabled and was_high != self._high_rate and self._proc_is_native:
+                if not self._send_native_mode_locked(self._high_rate):
+                    self._terminate_proc_locked()
         self._wake.set()
         if was_enabled and not enabled:
             self._emit_meter(self._analyzer.reset())
@@ -335,7 +335,13 @@ class PipeWireAudioMeter:
     def _terminate_proc_locked(self) -> None:
         proc = self._proc
         self._proc = None
+        self._proc_is_native = False
         if proc is not None:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
             try:
                 proc.terminate()
             except OSError:
@@ -365,6 +371,7 @@ class PipeWireAudioMeter:
         try:
             proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -375,13 +382,16 @@ class PipeWireAudioMeter:
             return
 
         with self._lock:
-            if not self._enabled or self._stop.is_set() or self._high_rate != high_rate:
+            if not self._enabled or self._stop.is_set():
                 try:
                     proc.terminate()
                 except OSError:
                     pass
                 return
-            self._proc = proc  # type: ignore[assignment]
+            self._proc = proc
+            self._proc_is_native = True
+            if self._high_rate != high_rate:
+                self._send_native_mode_locked(self._high_rate)
 
         try:
             assert proc.stdout is not None
@@ -418,20 +428,19 @@ class PipeWireAudioMeter:
                 self._wake.wait(1.0)
                 continue
 
-            fmt = query_pipewire_format(self._target)
-            if fmt:
-                self._emit_format(fmt)
-
             native_bin = self._native_binary()
             if native_bin is not None:
                 self._run_native_once(native_bin, high_rate)
                 if not self._stop.is_set():
                     with self._lock:
                         still_enabled = self._enabled
-                        mode_changed = self._high_rate != high_rate
-                    if still_enabled and not mode_changed:
+                    if still_enabled:
                         self._wake.wait(1.0)
                 continue
+
+            fmt = query_pipewire_format(self._target)
+            if fmt:
+                self._emit_format(fmt)
 
             pw_cat = shutil.which("pw-cat")
             if not pw_cat:
@@ -472,6 +481,7 @@ class PipeWireAudioMeter:
                         pass
                     continue
                 self._proc = proc
+                self._proc_is_native = False
 
             try:
                 assert proc.stdout is not None

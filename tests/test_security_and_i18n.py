@@ -95,6 +95,14 @@ console.log("SANITIZE_OK");
         self.assertIn("Sanitize.plainText(", panel_src)
         self.assertIn("implicitWidth: barButton.implicitWidth", panel_src)
         self.assertIn("implicitHeight: barButton.implicitHeight", panel_src)
+        self.assertIn("Component.onDestruction:", panel_src)
+
+    def test_no_vu_meter_references_in_qml(self) -> None:
+        qml_files = list(ROOT.glob("*.qml")) + list((ROOT / "components").glob("*.qml"))
+        for path in qml_files:
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("vuLeft", text, f"Stale VU property in {path.relative_to(ROOT)}")
+            self.assertNotIn("vuContainer", text, f"Stale VU container in {path.relative_to(ROOT)}")
 
     def test_no_symlinks_in_plugin_tree(self) -> None:
         for dirpath, dirnames, filenames in os.walk(ROOT):

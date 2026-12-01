@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -148,6 +149,7 @@ class SpotifyAuthManager:
         self._token_http = token_http_fn or _default_token_http
 
         self._lock = threading.RLock()
+        self._refresh_lock = threading.Lock()
         self._saved_client_id: str = ""
         self._override_client_id: str = ""
         self._redirect_port: int = 8888
@@ -319,8 +321,9 @@ class SpotifyAuthManager:
                     return
 
                 if got_error:
+                    clean_err = re.sub(r"[\x00-\x1f\x7f]", " ", str(got_error)).strip()[:200]
                     with manager._lock:
-                        manager._error = f"Spotify denied authorization: {got_error}"
+                        manager._error = f"Spotify denied authorization: {clean_err}"
                     self._reply_html(400, "DotUI", "Authorization was cancelled. You can close this tab.")
                     manager._shutdown_server()
                     manager._emit_status()
@@ -345,12 +348,14 @@ class SpotifyAuthManager:
                 manager._emit_status()
 
             def _reply_html(self, status_code: int, title: str, message: str) -> None:
+                safe_title = html.escape(title, quote=True)
+                safe_message = html.escape(message, quote=True)
                 body = (
-                    f"<!doctype html><html><head><meta charset='utf-8'><title>{title}</title>"
+                    f"<!doctype html><html><head><meta charset='utf-8'><title>{safe_title}</title>"
                     "<style>body{font-family:monospace;background:#111;color:#eee;display:flex;"
                     "align-items:center;justify-content:center;height:100vh;margin:0;}"
                     "main{max-width:420px;padding:24px;border:1px solid #333;}</style></head>"
-                    f"<body><main><h2>{title}</h2><p>{message}</p></main></body></html>"
+                    f"<body><main><h2>{safe_title}</h2><p>{safe_message}</p></main></body></html>"
                 ).encode("utf-8")
                 self.send_response(status_code)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -443,48 +448,57 @@ class SpotifyAuthManager:
             self._error = ""
             _atomic_write_json(self._tokens_path, tokens, file_mode=0o600, dir_mode=0o700)
 
-    def get_access_token(self, force_refresh: bool = False) -> str:
+    def get_access_token(self, force_refresh: bool = False, failed_token: str = "") -> str:
         with self._lock:
             token = str(self._tokens.get("access_token") or "")
             expires_at = int(self._tokens.get("expires_at") or 0)
-            refresh_token = str(self._tokens.get("refresh_token") or "")
-            cid = self.effective_client_id() or str(self._tokens.get("client_id") or "")
-
             if not force_refresh and token and expires_at > int(time.time()) + 60:
                 return token
 
-            if not refresh_token or not cid:
-                raise SpotifyAuthError("Not signed in to Spotify Web API")
+        with self._refresh_lock:
+            with self._lock:
+                token = str(self._tokens.get("access_token") or "")
+                expires_at = int(self._tokens.get("expires_at") or 0)
+                refresh_token = str(self._tokens.get("refresh_token") or "")
+                cid = self.effective_client_id() or str(self._tokens.get("client_id") or "")
 
-        status_code, body = self._token_http(
-            SPOTIFY_TOKEN_URL,
-            {
-                "client_id": cid,
-                "grant_type": "refresh_token",
-                "refresh_token": refresh_token,
-            },
-        )
-        if status_code != 200 or not body.get("access_token"):
-            err_code = str(body.get("error") or "")
-            if status_code == 400 and err_code == "invalid_grant":
-                self.logout()
-                raise SpotifyAuthError("Spotify session expired — please sign in again")
-            err = body.get("error_description") or err_code or f"HTTP {status_code}"
-            raise SpotifyAuthError(f"Token refresh failed: {err}")
+                if not force_refresh and token and expires_at > int(time.time()) + 60:
+                    return token
+                if force_refresh and failed_token and token and token != failed_token:
+                    return token
 
-        expires_in = int(body.get("expires_in") or 3600)
-        with self._lock:
-            updated = {
-                "access_token": str(body["access_token"]),
-                "refresh_token": str(body.get("refresh_token") or refresh_token),
-                "expires_at": int(time.time()) + max(60, expires_in),
-                "scope": str(body.get("scope") or self._tokens.get("scope") or SCOPES),
-                "client_id": cid,
-            }
-            self._tokens = updated
-            self._error = ""
-            _atomic_write_json(self._tokens_path, updated, file_mode=0o600, dir_mode=0o700)
-            return updated["access_token"]
+                if not refresh_token or not cid:
+                    raise SpotifyAuthError("Not signed in to Spotify Web API")
+
+            status_code, body = self._token_http(
+                SPOTIFY_TOKEN_URL,
+                {
+                    "client_id": cid,
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                },
+            )
+            if status_code != 200 or not body.get("access_token"):
+                err_code = str(body.get("error") or "")
+                if status_code == 400 and err_code == "invalid_grant":
+                    self.logout()
+                    raise SpotifyAuthError("Spotify session expired — please sign in again")
+                err = body.get("error_description") or err_code or f"HTTP {status_code}"
+                raise SpotifyAuthError(f"Token refresh failed: {err}")
+
+            expires_in = int(body.get("expires_in") or 3600)
+            with self._lock:
+                updated = {
+                    "access_token": str(body["access_token"]),
+                    "refresh_token": str(body.get("refresh_token") or refresh_token),
+                    "expires_at": int(time.time()) + max(60, expires_in),
+                    "scope": str(body.get("scope") or self._tokens.get("scope") or SCOPES),
+                    "client_id": cid,
+                }
+                self._tokens = updated
+                self._error = ""
+                _atomic_write_json(self._tokens_path, updated, file_mode=0o600, dir_mode=0o700)
+                return updated["access_token"]
 
     def logout(self) -> None:
         self._shutdown_server()

@@ -317,7 +317,10 @@ Column {
         foreground: root.foreground
         horizontalPadding: Style.space(6)
         verticalPadding: Style.space(3)
-        onClicked: if (root.service) root.service.closeDetail()
+        onClicked: {
+          root.cursorIndex = -1
+          if (root.service) root.service.closeDetail()
+        }
       }
 
       PlainText {

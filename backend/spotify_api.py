@@ -10,12 +10,13 @@ Supports Spotify's 2026 Web API updates:
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
+import ssl
+import threading
 from typing import Any, Callable
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
-from urllib.request import Request, urlopen
 
 from spotify_auth import SpotifyAuthError, SpotifyAuthManager
 
@@ -164,31 +165,71 @@ def normalize_artist(obj: Any) -> dict[str, Any] | None:
     }
 
 
-def _default_http_get(url: str, access_token: str) -> tuple[int, dict[str, str], bytes]:
-    if not url.startswith(API_BASE + "/"):
-        raise SpotifyApiError("Refusing non-Spotify API URL")
-    req = Request(
-        url,
-        headers={
+class _SpotifyKeepAliveTransport:
+    """Thread-safe persistent HTTPS Keep-Alive client for api.spotify.com."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._ssl_ctx = ssl.create_default_context()
+        self._conn: http.client.HTTPSConnection | None = None
+
+    def _close_locked(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except OSError:
+                pass
+            self._conn = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def get(self, url: str, access_token: str) -> tuple[int, dict[str, str], bytes]:
+        if not url.startswith(API_BASE + "/"):
+            raise SpotifyApiError("Refusing non-Spotify API URL")
+        parsed = urlparse(url)
+        target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        headers = {
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
             "User-Agent": "DotUI/0.1",
-        },
-        method="GET",
-    )
-    try:
-        with urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:
-            raw = resp.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_RESPONSE_BYTES:
-                raise SpotifyApiError("Spotify API response exceeded size limit")
-            headers = {k.lower(): v for k, v in resp.headers.items()}
-            return resp.status, headers, raw
-    except HTTPError as exc:
-        raw = exc.read(MAX_RESPONSE_BYTES)
-        headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
-        return exc.code, headers, raw
-    except URLError as exc:
-        raise SpotifyApiError(f"Network error: {exc.reason}") from exc
+            "Connection": "keep-alive",
+        }
+        with self._lock:
+            for attempt in range(2):
+                if self._conn is None:
+                    self._conn = http.client.HTTPSConnection(
+                        "api.spotify.com",
+                        443,
+                        timeout=HTTP_TIMEOUT_SEC,
+                        context=self._ssl_ctx,
+                    )
+                try:
+                    self._conn.request("GET", target, headers=headers)
+                    resp = self._conn.getresponse()
+                    raw = resp.read(MAX_RESPONSE_BYTES + 1)
+                    if len(raw) > MAX_RESPONSE_BYTES:
+                        self._close_locked()
+                        raise SpotifyApiError("Spotify API response exceeded size limit")
+                    resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+                    if resp_headers.get("connection", "").lower() == "close":
+                        self._close_locked()
+                    return resp.status, resp_headers, raw
+                except (
+                    http.client.RemoteDisconnected,
+                    http.client.BadStatusLine,
+                    http.client.CannotSendRequest,
+                    http.client.ResponseNotReady,
+                    BrokenPipeError,
+                    ConnectionResetError,
+                    OSError,
+                ) as exc:
+                    self._close_locked()
+                    if attempt == 0:
+                        continue
+                    raise SpotifyApiError(f"Network error: {exc}") from exc
+        raise SpotifyApiError("Network error: request failed")
 
 
 class SpotifyApiClient:
@@ -200,8 +241,13 @@ class SpotifyApiClient:
         http_fn: Callable[[str, str], tuple[int, dict[str, str], bytes]] | None = None,
     ) -> None:
         self._auth = auth
-        self._http_get = http_fn or _default_http_get
+        self._transport = _SpotifyKeepAliveTransport() if http_fn is None else None
+        self._http_get = http_fn or self._transport.get  # type: ignore[union-attr]
         self._user_id: str | None = None
+
+    def close(self) -> None:
+        if self._transport is not None:
+            self._transport.close()
 
     def _get_user_id(self) -> str:
         if self._user_id is not None:
@@ -217,13 +263,18 @@ class SpotifyApiClient:
     def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         query = f"?{urlencode(params)}" if params else ""
         url = f"{API_BASE}{path}{query}"
+        prev_token = ""
 
         for attempt in range(2):
             try:
-                token = self._auth.get_access_token(force_refresh=(attempt == 1))
+                token = self._auth.get_access_token(
+                    force_refresh=(attempt == 1),
+                    failed_token=prev_token if attempt == 1 else "",
+                )
             except SpotifyAuthError as exc:
                 raise SpotifyApiError(str(exc)) from exc
 
+            prev_token = token
             status, headers, raw = self._http_get(url, token)
             if status == 401 and attempt == 0:
                 continue

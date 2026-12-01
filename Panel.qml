@@ -69,6 +69,12 @@ Panel {
     }
   }
 
+  Component.onDestruction: {
+    if (root.opened && svc && typeof svc.registerPanelOpen === "function") {
+      svc.registerPanelOpen(false)
+    }
+  }
+
   readonly property string barTooltip: {
     if (!svc || svc.connectionState === "disconnected") return Sanitize.plainText(strings.t("tooltip.disconnected"))
     if (svc.connectionState === "connecting") return Sanitize.plainText(strings.t("tooltip.connecting"))

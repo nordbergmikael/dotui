@@ -137,12 +137,23 @@ Column {
 
         // Device status + PipeWire live format pill
         Row {
+          id: statusRow
+          width: parent.width
           spacing: Style.space(6)
           visible: !!(root.service && (root.service.deviceName !== "" || root.service.audioFormatLabel !== ""))
 
           PlainText {
             anchors.verticalCenter: parent.verticalCenter
             visible: !!(root.service && root.service.deviceName !== "")
+            width: Math.min(
+              implicitWidth,
+              Math.max(
+                Style.space(40),
+                statusRow.width
+                  - (fmtPill.visible ? fmtPill.implicitWidth + statusRow.spacing : 0)
+                  - (activateBtn.visible ? activateBtn.implicitWidth + statusRow.spacing : 0)
+              )
+            )
             text: root.service ? ("󰓃 " + root.service.deviceName) : ""
             color: root.service && root.service.isActiveDevice ? Commons.Color.accent : root.dimmer
             font.family: root.fontFamily
@@ -151,6 +162,7 @@ Column {
           }
 
           BorderSurface {
+            id: fmtPill
             visible: !!(root.service && root.service.showAudioFormat && root.service.audioFormatLabel !== "")
             anchors.verticalCenter: parent.verticalCenter
             implicitWidth: fmtText.implicitWidth + Style.space(8)
@@ -171,6 +183,7 @@ Column {
           }
 
           Button {
+            id: activateBtn
             visible: !!(root.service && !root.service.isActiveDevice)
             text: root.strings ? root.strings.t("player.activateDevice") : "Activate"
             foreground: root.foreground
@@ -186,7 +199,7 @@ Column {
     }
   }
 
-  // Real-time PipeWire visualizer (Bars / Stereo VU / Off) + seekbar
+  // Real-time PipeWire visualizer (Bars / Off) + seekbar
   Column {
     width: parent.width
     spacing: Style.space(3)
@@ -304,12 +317,14 @@ Column {
     }
   }
 
-  // Soloist volume row + 1-click visualizer mode toggle
+  // Soloist volume row + 1-click visualizer toggle
   Row {
+    id: volRow
     width: parent.width
     spacing: Style.space(6)
 
     PlainText {
+      id: volIcon
       anchors.verticalCenter: parent.verticalCenter
       text: root.volume === 0 ? "󰝟" : (root.volume < 45 ? "󰖀" : "󰕾")
       color: root.dim
@@ -322,7 +337,7 @@ Column {
     PanelSlider {
       id: volSlider
       anchors.verticalCenter: parent.verticalCenter
-      width: parent.width - Style.space(86)
+      width: Math.max(Style.space(60), volRow.width - volIcon.width - volPct.width - vizBtn.width - volRow.spacing * 3)
       bar: root.bar
       minimum: 0
       maximum: 100
@@ -335,6 +350,7 @@ Column {
     }
 
     PlainText {
+      id: volPct
       anchors.verticalCenter: parent.verticalCenter
       width: Style.space(28)
       horizontalAlignment: Text.AlignRight
@@ -347,20 +363,31 @@ Column {
     }
 
     Button {
+      id: vizBtn
       anchors.verticalCenter: parent.verticalCenter
-      iconText: root.vizMode === "vu" ? "󰓃" : (root.vizMode === "bars" ? "󰐰" : "󰐱")
-      selected: root.vizMode !== "off"
+      iconText: root.vizMode === "bars" ? "󰐰" : "󰐱"
+      selected: root.vizMode === "bars"
       foreground: root.foreground
       tooltipText: {
         if (!root.strings) return ""
-        var label = root.vizMode === "vu"
-          ? root.strings.t("viz.modeVu")
-          : (root.vizMode === "bars" ? root.strings.t("viz.modeBars") : root.strings.t("viz.modeOff"))
+        var label = root.vizMode === "bars"
+          ? root.strings.t("viz.modeBars")
+          : root.strings.t("viz.modeOff")
         return Sanitize.plainText(root.strings.t("viz.toggleTooltip").arg(label))
       }
       horizontalPadding: Style.space(4)
       verticalPadding: Style.space(2)
       onClicked: if (root.service) root.service.cycleVisualizerMode()
     }
+  }
+
+  PlainText {
+    width: parent.width
+    visible: !!(root.service && root.service.lastError !== "")
+    text: root.service ? String(root.service.lastError || "") : ""
+    color: root.bar ? root.bar.urgent : Commons.Color.urgent
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.WordWrap
   }
 }

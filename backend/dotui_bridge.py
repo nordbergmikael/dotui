@@ -18,6 +18,7 @@ import struct
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -597,8 +598,10 @@ class DotuiBridge:
         self._emit_fn = emit or self._stdout_emit
         self._emit_lock = threading.Lock()
         self._ws_lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._ws: LoopbackWebSocketClient | None = None
         self._state = SoloistState()
+        self._web_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dotui-web")
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._data_dir: str = ""
@@ -670,7 +673,9 @@ class DotuiBridge:
             return
 
         if action == "play_pause":
-            cmd = "pause" if self._state.status == "playing" else "play"
+            with self._state_lock:
+                is_playing = self._state.status == "playing"
+            cmd = "pause" if is_playing else "play"
             self._send_soloist({"type": "command", "command": cmd})
             return
 
@@ -698,15 +703,6 @@ class DotuiBridge:
             self._send_soloist({"type": "command", "command": "set_volume", "volume": vol})
             return
 
-        if action == "adjust_volume":
-            try:
-                delta = int(msg.get("delta", 0))
-            except (TypeError, ValueError):
-                return
-            vol = max(0, min(100, self._state.volume + delta))
-            self._send_soloist({"type": "command", "command": "set_volume", "volume": vol})
-            return
-
         if action == "set_shuffle":
             enabled = bool(msg.get("enabled", False))
             self._send_soloist({"type": "command", "command": "set_shuffle", "enabled": enabled})
@@ -720,7 +716,9 @@ class DotuiBridge:
 
         if action == "cycle_repeat":
             order = {"off": "context", "context": "track", "track": "off"}
-            next_mode = order.get(self._state.repeat_mode, "off")
+            with self._state_lock:
+                cur_mode = self._state.repeat_mode
+            next_mode = order.get(cur_mode, "off")
             for cmd in repeat_commands_for_mode(next_mode):
                 self._send_soloist(cmd)
             return
@@ -790,7 +788,7 @@ class DotuiBridge:
             "web_artist_detail",
             "web_album_tracks",
         ):
-            threading.Thread(target=self._run_web_api_action, args=(action, msg), daemon=True).start()
+            self._web_pool.submit(self._run_web_api_action, action, msg)
             return
 
     def _run_web_api_action(self, action: str, msg: dict[str, Any]) -> None:
@@ -927,10 +925,14 @@ class DotuiBridge:
                             "message": bound_text(parsed.get("error") or "Command failed", 200),
                         })
                         continue
-                    was_logged_in = self._state.logged_in
-                    if self._state.apply_event(parsed):
-                        self.emit({"event": "state", "data": self._state.snapshot()})
-                        if not was_logged_in and self._state.logged_in:
+                    with self._state_lock:
+                        was_logged_in = self._state.logged_in
+                        changed = self._state.apply_event(parsed)
+                        snap = self._state.snapshot() if changed else None
+                        now_logged_in = self._state.logged_in
+                    if changed and snap is not None:
+                        self.emit({"event": "state", "data": snap})
+                        if not was_logged_in and now_logged_in:
                             self._send_soloist({"type": "command", "command": "get_queue", "limit": 20})
             except (OSError, WebSocketError) as exc:
                 reason = bound_text(str(exc), 160)
@@ -943,14 +945,16 @@ class DotuiBridge:
                 ws.close()
 
             if not self._stop.is_set():
-                self._state.reset()
+                with self._state_lock:
+                    self._state.reset()
+                    reset_snap = self._state.snapshot()
                 self.emit({
                     "event": "status",
                     "connection": "disconnected",
                     "reason": reason,
                     "endpoint": endpoint_str,
                 })
-                self.emit({"event": "state", "data": self._state.snapshot()})
+                self.emit({"event": "state", "data": reset_snap})
                 self._wake.wait(1.0)
 
     def run(self) -> None:
@@ -971,6 +975,8 @@ class DotuiBridge:
         finally:
             self._stop.set()
             self._meter.stop()
+            self._web_pool.shutdown(wait=False, cancel_futures=True)
+            self._api.close()
             self._force_reconnect()
             worker.join(timeout=2.0)
 

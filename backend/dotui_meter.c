@@ -1,13 +1,16 @@
 /*
- * Native PipeWire audio meter for DotUI (20-band log FFT, stereo VU, 4-bar mini-EQ).
+ * Native PipeWire audio meter for DotUI (20-band log FFT + 4-bar mini-EQ).
  *
  * Connects directly to Soloist's PipeWire stream node (default "spotify") with
  * node.passive=true so it never keeps audio hardware awake. Runs a self-contained
- * 1024-point radix-2 FFT + stereo RMS/peak tracker in C with minimal CPU & RAM.
+ * 1024-point radix-2 FFT in C with precomputed twiddle factors, silence fast-path,
+ * and live stdin mode switching ('h' = 25 FPS full bars, 'm' = 12 FPS mini-only).
  */
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -15,10 +18,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/props.h>
+#include <spa/support/system.h>
 
 #define FFT_N 1024
 #define NUM_BARS 20
@@ -37,7 +42,7 @@ typedef struct {
 typedef struct {
   struct pw_main_loop *loop;
   struct pw_stream *stream;
-  struct spa_hook stream_listener;
+  struct spa_source *stdin_source;
 
   int fps;
   bool mini_only;
@@ -46,6 +51,8 @@ typedef struct {
 
   /* Precomputed DSP tables */
   float hann[FFT_N];
+  float tw_r[FFT_N];
+  float tw_i[FFT_N];
   BandRange bands[NUM_BARS];
 
   /* Ring buffer for latest FFT_N mono samples */
@@ -54,20 +61,14 @@ typedef struct {
 
   /* Per-emit-window accumulators */
   int accum_frames;
-  double sum_l;
-  double sum_r;
-  float max_l;
-  float max_r;
+  float max_abs;
 
   /* Smoothed meter state */
   float bars[NUM_BARS];
   float peaks[NUM_BARS];
   float last_mini[4];
   bool have_emitted_mini;
-  float vu_l;
-  float vu_r;
-  float vu_peak_l;
-  float vu_peak_r;
+  bool have_emitted_silence;
 } MeterApp;
 
 static float amp_to_norm(float amp) {
@@ -79,13 +80,32 @@ static float amp_to_norm(float amp) {
   return norm;
 }
 
+static void update_frames_per_emit(MeterApp *app) {
+  int fps = app->fps > 0 ? app->fps : 12;
+  int fpe = app->sample_rate / fps;
+  if (fpe < 128) fpe = 128;
+  app->frames_per_emit = fpe;
+}
+
 static void init_dsp_tables(MeterApp *app, int rate) {
   app->sample_rate = rate > 0 ? rate : SAMPLE_RATE;
-  app->frames_per_emit = app->sample_rate / (app->fps > 0 ? app->fps : 12);
-  if (app->frames_per_emit < 256) app->frames_per_emit = 256;
+  update_frames_per_emit(app);
 
   for (int i = 0; i < FFT_N; i++) {
     app->hann[i] = 0.5f * (1.0f - cosf((float)(2.0 * M_PI * i) / (float)(FFT_N - 1)));
+  }
+
+  /* Precompute radix-2 twiddle factors: index (len >> 1) + k for k in [0, len/2) */
+  app->tw_r[0] = 1.0f;
+  app->tw_i[0] = 0.0f;
+  for (int len = 2; len <= FFT_N; len <<= 1) {
+    int half = len >> 1;
+    double step = -2.0 * M_PI / (double)len;
+    for (int k = 0; k < half; k++) {
+      double ang = step * (double)k;
+      app->tw_r[half + k] = (float)cos(ang);
+      app->tw_i[half + k] = (float)sin(ang);
+    }
   }
 
   const double f_min = 45.0;
@@ -108,8 +128,8 @@ static void init_dsp_tables(MeterApp *app, int rate) {
   }
 }
 
-/* In-place radix-2 Cooley-Tukey FFT on FFT_N complex samples. */
-static void fft_radix2(float *re, float *im) {
+/* In-place radix-2 Cooley-Tukey FFT on FFT_N complex samples using precomputed twiddles. */
+static void fft_radix2(const MeterApp *app, float *re, float *im) {
   int j = 0;
   for (int i = 1; i < FFT_N; i++) {
     int bit = FFT_N >> 1;
@@ -122,47 +142,65 @@ static void fft_radix2(float *re, float *im) {
   }
 
   for (int len = 2; len <= FFT_N; len <<= 1) {
-    float ang = (float)(-2.0 * M_PI / (double)len);
-    float wlen_r = cosf(ang);
-    float wlen_i = sinf(ang);
     int half = len >> 1;
+    const float *wr_tab = &app->tw_r[half];
+    const float *wi_tab = &app->tw_i[half];
     for (int i = 0; i < FFT_N; i += len) {
-      float wr = 1.0f;
-      float wi = 0.0f;
       for (int k = 0; k < half; k++) {
         int u = i + k;
         int v = u + half;
+        float wr = wr_tab[k];
+        float wi = wi_tab[k];
         float vr = re[v] * wr - im[v] * wi;
         float vi = re[v] * wi + im[v] * wr;
         re[v] = re[u] - vr;
         im[v] = im[u] - vi;
         re[u] += vr;
         im[u] += vi;
-        float next_wr = wr * wlen_r - wi * wlen_i;
-        wi = wr * wlen_i + wi * wlen_r;
-        wr = next_wr;
       }
     }
   }
 }
 
+static bool bars_and_peaks_zero(const MeterApp *app) {
+  for (int b = 0; b < NUM_BARS; b++) {
+    if (app->bars[b] > 1e-4f || app->peaks[b] > 1e-4f) return false;
+  }
+  return true;
+}
+
 static void emit_frame(MeterApp *app) {
   float dt = 1.0f / (float)(app->fps > 0 ? app->fps : 12);
-  int n = app->accum_frames > 0 ? app->accum_frames : 1;
+  bool silent_input = app->max_abs < 1e-5f;
 
-  float rms_l = sqrtf((float)(app->sum_l / (double)n));
-  float rms_r = sqrtf((float)(app->sum_r / (double)n));
-  float vu_l_raw = amp_to_norm(rms_l);
-  float vu_r_raw = amp_to_norm(rms_r);
-  bool clip_l = app->max_l >= 0.98f;
-  bool clip_r = app->max_r >= 0.98f;
+  /* Reset window accumulators */
+  app->accum_frames = 0;
+  app->max_abs = 0.0f;
 
-  float vu_decay = fmaxf(0.01f, dt * 2.4f);
-  float vu_peak_decay = fmaxf(0.005f, dt * 0.6f);
-  app->vu_l = (vu_l_raw < app->vu_l) ? fmaxf(vu_l_raw, app->vu_l - vu_decay) : (0.35f * app->vu_l + 0.65f * vu_l_raw);
-  app->vu_r = (vu_r_raw < app->vu_r) ? fmaxf(vu_r_raw, app->vu_r - vu_decay) : (0.35f * app->vu_r + 0.65f * vu_r_raw);
-  app->vu_peak_l = fmaxf(app->vu_l, app->vu_peak_l - vu_peak_decay);
-  app->vu_peak_r = fmaxf(app->vu_r, app->vu_peak_r - vu_peak_decay);
+  if (silent_input && bars_and_peaks_zero(app)) {
+    for (int b = 0; b < NUM_BARS; b++) {
+      app->bars[b] = 0.0f;
+      app->peaks[b] = 0.0f;
+    }
+    if (app->mini_only) {
+      bool all_last_zero = app->have_emitted_mini &&
+          app->last_mini[0] < 0.015f && app->last_mini[1] < 0.015f &&
+          app->last_mini[2] < 0.015f && app->last_mini[3] < 0.015f;
+      if (all_last_zero) return;
+      for (int g = 0; g < 4; g++) app->last_mini[g] = 0.0f;
+      app->have_emitted_mini = true;
+      printf("{\"event\":\"audio_meter\",\"data\":{\"mini\":[0.000,0.000,0.000,0.000]}}\n");
+      if (fflush(stdout) != 0 && app->loop) pw_main_loop_quit(app->loop);
+      return;
+    }
+    if (app->have_emitted_silence) return;
+    app->have_emitted_silence = true;
+    printf("{\"event\":\"audio_meter\",\"data\":{\"bars\":[0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000],\"peaks\":[0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000],\"mini\":[0.000,0.000,0.000,0.000]}}\n");
+    if (fflush(stdout) != 0 && app->loop) pw_main_loop_quit(app->loop);
+    return;
+  }
+
+  app->have_emitted_silence = false;
 
   float re[FFT_N];
   float im[FFT_N];
@@ -171,7 +209,7 @@ static void emit_frame(MeterApp *app) {
     re[i] = app->mono_ring[(pos + i) & (FFT_N - 1)] * app->hann[i];
     im[i] = 0.0f;
   }
-  fft_radix2(re, im);
+  fft_radix2(app, re, im);
 
   float scale = 1.0f / (float)(FFT_N / 2);
   float bar_decay = fmaxf(0.01f, dt * 3.0f);
@@ -183,11 +221,12 @@ static void emit_frame(MeterApp *app) {
     double acc = 0.0;
     int cnt = 0;
     for (int k = lo; k < hi && k <= FFT_N / 2; k++) {
-      float mag = hypotf(re[k], im[k]) * scale;
-      acc += (double)(mag * mag);
+      double rk = (double)re[k];
+      double ik = (double)im[k];
+      acc += rk * rk + ik * ik;
       cnt++;
     }
-    float mag = cnt > 0 ? sqrtf((float)(acc / (double)cnt)) : 0.0f;
+    float mag = cnt > 0 ? sqrtf((float)(acc / (double)cnt)) * scale : 0.0f;
     float target = amp_to_norm(mag * app->bands[b].tilt * 2.2f);
     float cur = app->bars[b];
     if (target >= cur) cur = 0.4f * cur + 0.6f * target;
@@ -208,13 +247,6 @@ static void emit_frame(MeterApp *app) {
     mini[g] = mx;
   }
 
-  /* Reset window accumulators */
-  app->accum_frames = 0;
-  app->sum_l = 0.0;
-  app->sum_r = 0.0;
-  app->max_l = 0.0f;
-  app->max_r = 0.0f;
-
   if (app->mini_only) {
     bool changed = !app->have_emitted_mini;
     for (int g = 0; g < 4 && !changed; g++) {
@@ -225,7 +257,7 @@ static void emit_frame(MeterApp *app) {
     app->have_emitted_mini = true;
     printf("{\"event\":\"audio_meter\",\"data\":{\"mini\":[%.3f,%.3f,%.3f,%.3f]}}\n",
            mini[0], mini[1], mini[2], mini[3]);
-    fflush(stdout);
+    if (fflush(stdout) != 0 && app->loop) pw_main_loop_quit(app->loop);
     return;
   }
 
@@ -233,23 +265,17 @@ static void emit_frame(MeterApp *app) {
   for (int i = 0; i < NUM_BARS; i++) printf("%s%.3f", i ? "," : "", app->bars[i]);
   printf("],\"peaks\":[");
   for (int i = 0; i < NUM_BARS; i++) printf("%s%.3f", i ? "," : "", app->peaks[i]);
-  printf("],\"mini\":[%.3f,%.3f,%.3f,%.3f],\"vuL\":%.3f,\"vuR\":%.3f,\"vuPeakL\":%.3f,\"vuPeakR\":%.3f,\"clipL\":%s,\"clipR\":%s}}\n",
-         mini[0], mini[1], mini[2], mini[3],
-         app->vu_l, app->vu_r, app->vu_peak_l, app->vu_peak_r,
-         clip_l ? "true" : "false", clip_r ? "true" : "false");
-  fflush(stdout);
+  printf("],\"mini\":[%.3f,%.3f,%.3f,%.3f]}}\n",
+         mini[0], mini[1], mini[2], mini[3]);
+  if (fflush(stdout) != 0 && app->loop) pw_main_loop_quit(app->loop);
 }
 
 static void feed_stereo_f32(MeterApp *app, const float *samples, int n_frames) {
   for (int i = 0; i < n_frames; i++) {
     float l = samples[i * 2];
     float r = samples[i * 2 + 1];
-    app->sum_l += (double)l * (double)l;
-    app->sum_r += (double)r * (double)r;
-    float al = fabsf(l);
-    float ar = fabsf(r);
-    if (al > app->max_l) app->max_l = al;
-    if (ar > app->max_r) app->max_r = ar;
+    float a = fmaxf(fabsf(l), fabsf(r));
+    if (a > app->max_abs) app->max_abs = a;
 
     app->mono_ring[app->ring_pos] = 0.5f * (l + r);
     app->ring_pos = (app->ring_pos + 1) & (FFT_N - 1);
@@ -267,13 +293,32 @@ static void on_process(void *userdata) {
   if (!b) return;
 
   struct spa_buffer *buf = b->buffer;
-  float *samples = (float *)buf->datas[0].data;
-  if (samples && buf->datas[0].chunk) {
-    uint32_t size = buf->datas[0].chunk->size;
+  uint8_t *base = (uint8_t *)buf->datas[0].data;
+  struct spa_chunk *chunk = buf->datas[0].chunk;
+  if (base && chunk && chunk->size > 0) {
+    uint32_t offset = chunk->offset;
+    uint32_t maxsize = buf->datas[0].maxsize;
+    uint32_t avail = (offset < maxsize) ? (maxsize - offset) : 0;
+    uint32_t size = chunk->size < avail ? chunk->size : avail;
     int n_frames = (int)(size / (sizeof(float) * 2));
-    if (n_frames > 0) feed_stereo_f32(app, samples, n_frames);
+    if (n_frames > 0) {
+      feed_stereo_f32(app, (const float *)(base + offset), n_frames);
+    }
   }
   pw_stream_queue_buffer(app->stream, b);
+}
+
+static void on_state_changed(void *userdata, enum pw_stream_state old_state,
+                             enum pw_stream_state state, const char *error) {
+  (void)error;
+  MeterApp *app = (MeterApp *)userdata;
+  if (!app->loop) return;
+  if (state == PW_STREAM_STATE_ERROR) {
+    pw_main_loop_quit(app->loop);
+  } else if (state == PW_STREAM_STATE_UNCONNECTED &&
+             (old_state == PW_STREAM_STATE_STREAMING || old_state == PW_STREAM_STATE_PAUSED)) {
+    pw_main_loop_quit(app->loop);
+  }
 }
 
 static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *param) {
@@ -294,14 +339,50 @@ static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *
   else snprintf(label, sizeof(label), "%.1f kHz · F32", khz);
   printf("{\"event\":\"audio_format\",\"data\":{\"rate\":%d,\"format\":\"F32LE\",\"channels\":%u,\"label\":\"%s\"}}\n",
          rate, info.channels ? info.channels : 2u, label);
-  fflush(stdout);
+  if (fflush(stdout) != 0 && app->loop) pw_main_loop_quit(app->loop);
 }
 
 static const struct pw_stream_events stream_events = {
   PW_VERSION_STREAM_EVENTS,
+  .state_changed = on_state_changed,
   .param_changed = on_param_changed,
   .process = on_process,
 };
+
+static void on_stdin_io(void *userdata, int fd, uint32_t mask) {
+  MeterApp *app = (MeterApp *)userdata;
+  if (!app->loop) return;
+  if (mask & (SPA_IO_HUP | SPA_IO_ERR)) {
+    pw_main_loop_quit(app->loop);
+    return;
+  }
+  char buf[64];
+  for (;;) {
+    ssize_t n = read(fd, buf, sizeof(buf));
+    if (n == 0) {
+      pw_main_loop_quit(app->loop);
+      return;
+    }
+    if (n < 0) {
+      if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+      pw_main_loop_quit(app->loop);
+      return;
+    }
+    for (ssize_t i = 0; i < n; i++) {
+      if (buf[i] == 'h') {
+        app->mini_only = false;
+        app->fps = 25;
+        update_frames_per_emit(app);
+        app->have_emitted_silence = false;
+      } else if (buf[i] == 'm') {
+        app->mini_only = true;
+        app->fps = 12;
+        update_frames_per_emit(app);
+        app->have_emitted_mini = false;
+      }
+    }
+  }
+}
 
 static void do_quit(void *userdata, int signal_number) {
   (void)signal_number;
@@ -357,8 +438,21 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-  pw_loop_add_signal(pw_main_loop_get_loop(app.loop), SIGINT, do_quit, &app);
-  pw_loop_add_signal(pw_main_loop_get_loop(app.loop), SIGTERM, do_quit, &app);
+  struct pw_loop *pwloop = pw_main_loop_get_loop(app.loop);
+  pw_loop_add_signal(pwloop, SIGINT, do_quit, &app);
+  pw_loop_add_signal(pwloop, SIGTERM, do_quit, &app);
+
+  int stdin_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+  if (stdin_flags >= 0) {
+    (void)fcntl(STDIN_FILENO, F_SETFL, stdin_flags | O_NONBLOCK);
+    app.stdin_source = pw_loop_add_io(
+        pwloop,
+        STDIN_FILENO,
+        SPA_IO_IN | SPA_IO_HUP | SPA_IO_ERR,
+        false,
+        on_stdin_io,
+        &app);
+  }
 
   struct pw_properties *props = pw_properties_new(
       PW_KEY_MEDIA_TYPE, "Audio",
@@ -370,7 +464,7 @@ int main(int argc, char *argv[]) {
       NULL);
 
   app.stream = pw_stream_new_simple(
-      pw_main_loop_get_loop(app.loop),
+      pwloop,
       "dotui-meter",
       props,
       &stream_events,
@@ -378,6 +472,7 @@ int main(int argc, char *argv[]) {
 
   if (!app.stream) {
     fprintf(stderr, "dotui-meter: failed to create pw_stream\n");
+    if (app.stdin_source) pw_loop_destroy_source(pwloop, app.stdin_source);
     pw_main_loop_destroy(app.loop);
     pw_deinit();
     return 1;
@@ -400,6 +495,7 @@ int main(int argc, char *argv[]) {
           params, 1) < 0) {
     fprintf(stderr, "dotui-meter: pw_stream_connect failed\n");
     pw_stream_destroy(app.stream);
+    if (app.stdin_source) pw_loop_destroy_source(pwloop, app.stdin_source);
     pw_main_loop_destroy(app.loop);
     pw_deinit();
     return 1;
@@ -408,6 +504,7 @@ int main(int argc, char *argv[]) {
   pw_main_loop_run(app.loop);
 
   pw_stream_destroy(app.stream);
+  if (app.stdin_source) pw_loop_destroy_source(pwloop, app.stdin_source);
   pw_main_loop_destroy(app.loop);
   pw_deinit();
   return 0;
