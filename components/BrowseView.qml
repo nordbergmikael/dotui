@@ -1,0 +1,642 @@
+import QtQuick
+import qs.Ui
+import qs.Commons
+import qs.Commons as Commons
+
+Column {
+  id: root
+
+  property QtObject bar: null
+  property var service: null
+  property var strings: null
+
+  property string activeTab: "playlists"
+  property string searchTypeFilter: "all"
+  property int cursorIndex: -1
+
+  readonly property bool inDetail: !!(service && service.detailKind !== "")
+  readonly property bool webAuthed: !!(service && service.webAuthenticated)
+  readonly property bool inputFocused: searchInput.activeFocus || authCard.inputFocused
+
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color dim: Qt.darker(foreground, 1.45)
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+  readonly property var tabOrder: ["playlists", "search", "library", "queue"]
+
+  spacing: Style.space(8)
+
+  function focusSearch() {
+    if (service && service.detailKind !== "") service.closeDetail()
+    activeTab = "search"
+    cursorIndex = -1
+    if (webAuthed) {
+      Qt.callLater(function() { searchInput.forceActiveFocus() })
+    }
+  }
+
+  function stepBack() {
+    if (searchInput.activeFocus) {
+      searchInput.focus = false
+      return true
+    }
+    if (authCard.inputFocused) {
+      authCard.clearInputFocus()
+      return true
+    }
+    if (service && service.detailKind !== "") {
+      service.closeDetail()
+      cursorIndex = -1
+      return true
+    }
+    return false
+  }
+
+  function cycleTab(direction) {
+    var idx = tabOrder.indexOf(activeTab)
+    if (idx < 0) idx = 0
+    var nextIdx = (idx + direction + tabOrder.length) % tabOrder.length
+    selectTab(tabOrder[nextIdx])
+  }
+
+  function selectTab(tab) {
+    if (service && service.detailKind !== "") service.closeDetail()
+    activeTab = tab
+    cursorIndex = -1
+    ensureTabLoaded()
+  }
+
+  function ensureTabLoaded() {
+    if (!service) return
+    if (activeTab === "queue") {
+      service.refreshQueue()
+      return
+    }
+    if (!service.webAuthenticated) return
+    if (activeTab === "playlists" && service.playlists.length === 0 && !service.playlistsLoading) {
+      service.fetchPlaylists(false)
+    } else if (activeTab === "library" && service.libraryItems.length === 0 && !service.libraryLoading) {
+      service.fetchLibrary(service.libraryKind || "liked", false)
+    }
+  }
+
+  onWebAuthedChanged: {
+    if (webAuthed) ensureTabLoaded()
+  }
+
+  // Flat list of items currently shown so keyboard Up/Down/Enter/q works everywhere
+  readonly property var visibleSearchItems: {
+    if (!service) return []
+    var out = []
+    if (searchTypeFilter === "all" || searchTypeFilter === "track") out = out.concat(service.searchTracks || [])
+    if (searchTypeFilter === "all" || searchTypeFilter === "artist") out = out.concat(service.searchArtists || [])
+    if (searchTypeFilter === "all" || searchTypeFilter === "album") out = out.concat(service.searchAlbums || [])
+    if (searchTypeFilter === "all" || searchTypeFilter === "playlist") out = out.concat(service.searchPlaylists || [])
+    return out
+  }
+
+  readonly property var activeListItems: {
+    if (!service) return []
+    if (activeTab === "queue") return service.queueItems || []
+    if (!webAuthed) return []
+    if (inDetail) return service.detailItems || []
+    if (activeTab === "playlists") return service.playlists || []
+    if (activeTab === "search") return visibleSearchItems
+    if (activeTab === "library") return service.libraryItems || []
+    return []
+  }
+
+  function moveCursor(dy) {
+    var count = activeListItems.length
+    if (count === 0) {
+      cursorIndex = -1
+      return
+    }
+    if (cursorIndex < 0) cursorIndex = 0
+    else cursorIndex = Math.max(0, Math.min(count - 1, cursorIndex + dy))
+  }
+
+  function activateItem(item) {
+    if (!service || !item) return
+    var kind = String(item.kind || "track")
+    if (kind === "playlist") {
+      service.openPlaylist(item.id, item.title, item.uri, false)
+    } else if (kind === "artist") {
+      service.openArtist(item.id, item.title, item.uri)
+    } else if (kind === "album") {
+      service.openAlbum(item.id, item.title, item.uri, false)
+    } else if (item.uri) {
+      service.play(item.uri)
+    }
+  }
+
+  function activateCursor() {
+    if (cursorIndex < 0 || cursorIndex >= activeListItems.length) return false
+    activateItem(activeListItems[cursorIndex])
+    return true
+  }
+
+  function queueCursorItem() {
+    if (!service || cursorIndex < 0 || cursorIndex >= activeListItems.length) return
+    var item = activeListItems[cursorIndex]
+    if (item && item.uri && String(item.uri).indexOf("spotify:track:") === 0) {
+      service.addToQueue(item.uri)
+    }
+  }
+
+  Timer {
+    id: searchDebounce
+    interval: 300
+    repeat: false
+    onTriggered: {
+      if (root.service && root.webAuthed) {
+        root.service.searchSpotify(searchInput.text, root.searchTypeFilter, false)
+      }
+    }
+  }
+
+  // Top tab bar + sign-out button
+  Item {
+    width: parent.width
+    height: Math.max(tabBar.implicitHeight, signOutBtn.implicitHeight)
+
+    ButtonGroup {
+      id: tabBar
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+      foreground: root.foreground
+      accent: Commons.Color.accent
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      focusable: false
+      value: root.activeTab
+      options: [
+        { value: "playlists", label: root.strings ? root.strings.t("tabs.playlists") : "Playlists" },
+        { value: "search", label: root.strings ? root.strings.t("tabs.search") : "Search" },
+        { value: "library", label: root.strings ? root.strings.t("tabs.library") : "Library" },
+        { value: "queue", label: root.strings ? root.strings.t("tabs.queue") : "Queue" }
+      ]
+      onChanged: function(val) { root.selectTab(val) }
+    }
+
+    Button {
+      id: signOutBtn
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      visible: root.webAuthed && root.activeTab !== "queue"
+      iconText: "󰍃"
+      tooltipText: root.strings ? root.strings.t("web.signOut") : "Sign out"
+      foreground: root.dim
+      horizontalPadding: Style.space(5)
+      verticalPadding: Style.space(3)
+      onClicked: if (root.service) root.service.logoutWeb()
+    }
+  }
+
+  // Web API error banner
+  PlainText {
+    width: parent.width
+    visible: !!(root.service && root.service.webError !== "" && root.activeTab !== "queue")
+    wrapMode: Text.WordWrap
+    text: root.service ? root.service.webError : ""
+    color: bar ? bar.urgent : Commons.Color.urgent
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+  }
+
+  // Queue tab (works even without Spotify Web API login)
+  QueueView {
+    width: parent.width
+    visible: root.activeTab === "queue"
+    bar: root.bar
+    service: root.service
+    strings: root.strings
+    cursorIndex: root.activeTab === "queue" ? root.cursorIndex : -1
+    onCursorSelected: function(idx) { root.cursorIndex = idx }
+  }
+
+  // Spotify Web API login card when not authenticated
+  WebAuthCard {
+    id: authCard
+    width: parent.width
+    visible: root.activeTab !== "queue" && !root.webAuthed
+    bar: root.bar
+    service: root.service
+    strings: root.strings
+  }
+
+  // Drill-down detail view (Playlist / Artist / Album)
+  Column {
+    width: parent.width
+    visible: root.activeTab !== "queue" && root.webAuthed && root.inDetail
+    spacing: Style.space(6)
+
+    Item {
+      width: parent.width
+      height: Math.max(backBtn.implicitHeight, playAllBtn.implicitHeight)
+
+      Button {
+        id: backBtn
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        iconText: "󰁍"
+        tooltipText: root.strings ? root.strings.t("browse.back") : "Back"
+        foreground: root.foreground
+        horizontalPadding: Style.space(6)
+        verticalPadding: Style.space(3)
+        onClicked: if (root.service) root.service.closeDetail()
+      }
+
+      PlainText {
+        anchors.left: backBtn.right
+        anchors.right: playAllBtn.left
+        anchors.leftMargin: Style.space(8)
+        anchors.rightMargin: Style.space(8)
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.service ? root.service.detailTitle : ""
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+        font.bold: true
+        elide: Text.ElideRight
+      }
+
+      Button {
+        id: playAllBtn
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        visible: !!(root.service && root.service.detailUri !== "")
+        iconText: "󰐊"
+        text: root.strings ? root.strings.t("browse.playAll") : "Play"
+        bordered: true
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.caption
+        horizontalPadding: Style.space(8)
+        verticalPadding: Style.space(3)
+        onClicked: if (root.service) root.service.play(root.service.detailUri)
+      }
+    }
+
+    PlainText {
+      width: parent.width
+      visible: !!(root.service && root.service.detailLoading && root.service.detailItems.length === 0)
+      text: root.strings ? root.strings.t("browse.loading") : "Loading..."
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      horizontalAlignment: Text.AlignHCenter
+      topPadding: Style.space(12)
+      bottomPadding: Style.space(12)
+    }
+
+    PlainText {
+      width: parent.width
+      visible: !!(root.service && root.service.detailRestricted)
+      wrapMode: Text.WordWrap
+      text: root.strings ? root.strings.t("browse.playlistRestricted") : ""
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      topPadding: Style.space(8)
+      bottomPadding: Style.space(8)
+    }
+
+    ListView {
+      id: detailList
+      visible: !!(root.service && root.service.detailItems.length > 0)
+      width: parent.width
+      height: Math.min(contentHeight, Style.space(220))
+      clip: true
+      spacing: Style.space(2)
+      model: root.service ? root.service.detailItems : []
+
+      delegate: TrackRow {
+        required property var modelData
+        required property int index
+
+        width: detailList.width
+        bar: root.bar
+        title: modelData && modelData.title ? String(modelData.title) : ""
+        subtitle: modelData && modelData.artist ? String(modelData.artist) : ""
+        durationMs: modelData && modelData.durationMs ? Number(modelData.durationMs) : 0
+        hasCursor: root.inDetail && root.cursorIndex === index
+        showQueueButton: true
+        queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"
+
+        onRowHovered: function(h) { if (h) root.cursorIndex = index }
+        onActivated: if (root.service && modelData && modelData.uri) root.service.play(String(modelData.uri))
+        onQueueRequested: if (root.service && modelData && modelData.uri) root.service.addToQueue(String(modelData.uri))
+      }
+    }
+
+    // Artist albums section
+    PanelSectionHeader {
+      visible: !!(root.service && root.service.detailKind === "artist" && root.service.detailAlbums.length > 0)
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      text: root.strings ? root.strings.t("browse.albumsSection") : "Albums"
+    }
+
+    ListView {
+      id: artistAlbumsList
+      visible: !!(root.service && root.service.detailKind === "artist" && root.service.detailAlbums.length > 0)
+      width: parent.width
+      height: Math.min(contentHeight, Style.space(120))
+      clip: true
+      spacing: Style.space(2)
+      model: root.service ? root.service.detailAlbums : []
+
+      delegate: TrackRow {
+        required property var modelData
+        width: artistAlbumsList.width
+        bar: root.bar
+        title: modelData && modelData.title ? String(modelData.title) : ""
+        subtitle: modelData && modelData.releaseDate ? String(modelData.releaseDate) : ""
+        onActivated: if (root.service && modelData) root.service.openAlbum(modelData.id, modelData.title, modelData.uri, false)
+      }
+    }
+
+    Button {
+      anchors.horizontalCenter: parent.horizontalCenter
+      visible: !!(root.service && root.service.detailHasMore && !root.service.detailLoading)
+      text: root.strings ? root.strings.t("browse.loadMore") : "Load more"
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      onClicked: {
+        if (!root.service) return
+        if (root.service.detailKind === "playlist") root.service.openPlaylist(root.service.detailId, root.service.detailTitle, root.service.detailUri, true)
+        else if (root.service.detailKind === "album") root.service.openAlbum(root.service.detailId, root.service.detailTitle, root.service.detailUri, true)
+      }
+    }
+  }
+
+  // Playlists tab
+  Column {
+    width: parent.width
+    visible: root.activeTab === "playlists" && root.webAuthed && !root.inDetail
+    spacing: Style.space(6)
+
+    PlainText {
+      width: parent.width
+      visible: !!(root.service && root.service.playlistsLoading && root.service.playlists.length === 0)
+      text: root.strings ? root.strings.t("browse.loading") : "Loading..."
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      horizontalAlignment: Text.AlignHCenter
+      topPadding: Style.space(12)
+      bottomPadding: Style.space(12)
+    }
+
+    PlainText {
+      width: parent.width
+      visible: !!(root.service && !root.service.playlistsLoading && root.service.playlists.length === 0)
+      text: root.strings ? root.strings.t("browse.playlistsEmpty") : "No playlists found"
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      horizontalAlignment: Text.AlignHCenter
+      topPadding: Style.space(12)
+      bottomPadding: Style.space(12)
+    }
+
+    ListView {
+      id: playlistsList
+      visible: !!(root.service && root.service.playlists.length > 0)
+      width: parent.width
+      height: Math.min(contentHeight, Style.space(260))
+      clip: true
+      spacing: Style.space(2)
+      model: root.service ? root.service.playlists : []
+
+      delegate: TrackRow {
+        required property var modelData
+        required property int index
+
+        width: playlistsList.width
+        bar: root.bar
+        title: modelData && modelData.title ? String(modelData.title) : ""
+        subtitle: {
+          if (!modelData) return ""
+          var count = Number(modelData.itemCount) || 0
+          var countStr = root.strings
+            ? root.strings.tn("browse.tracksCount", count).arg(Commons.I18n.formatNumber(count, 0))
+            : (count + " tracks")
+          return modelData.owner ? (modelData.owner + " · " + countStr) : countStr
+        }
+        hasCursor: root.activeTab === "playlists" && !root.inDetail && root.cursorIndex === index
+        showQueueButton: true
+        queueTooltip: root.strings ? root.strings.t("browse.playAll") : "Play"
+
+        onRowHovered: function(h) { if (h) root.cursorIndex = index }
+        onActivated: root.activateItem(modelData)
+        onQueueRequested: if (root.service && modelData && modelData.uri) root.service.play(String(modelData.uri))
+      }
+    }
+
+    Button {
+      anchors.horizontalCenter: parent.horizontalCenter
+      visible: !!(root.service && root.service.playlistsHasMore && !root.service.playlistsLoading)
+      text: root.strings ? root.strings.t("browse.loadMore") : "Load more"
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      onClicked: if (root.service) root.service.fetchPlaylists(true)
+    }
+  }
+
+  // Search tab
+  Column {
+    width: parent.width
+    visible: root.activeTab === "search" && root.webAuthed && !root.inDetail
+    spacing: Style.space(6)
+
+    TextField {
+      id: searchInput
+      width: parent.width
+      foreground: root.foreground
+      accent: Commons.Color.accent
+      font.family: root.fontFamily
+      placeholderText: root.strings ? root.strings.t("browse.searchPlaceholder") : "Search..."
+      onTextChanged: searchDebounce.restart()
+      onAccepted: {
+        searchDebounce.stop()
+        if (root.service && root.webAuthed) root.service.searchSpotify(text, root.searchTypeFilter, false)
+        focus = false
+      }
+      Keys.onEscapePressed: focus = false
+    }
+
+    ButtonGroup {
+      foreground: root.foreground
+      accent: Commons.Color.accent
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      focusable: false
+      value: root.searchTypeFilter
+      options: [
+        { value: "all", label: root.strings ? root.strings.t("browse.filterAll") : "All" },
+        { value: "track", label: root.strings ? root.strings.t("browse.filterTracks") : "Tracks" },
+        { value: "artist", label: root.strings ? root.strings.t("browse.filterArtists") : "Artists" },
+        { value: "album", label: root.strings ? root.strings.t("browse.filterAlbums") : "Albums" },
+        { value: "playlist", label: root.strings ? root.strings.t("browse.filterPlaylists") : "Playlists" }
+      ]
+      onChanged: function(val) {
+        root.searchTypeFilter = val
+        root.cursorIndex = -1
+        if (root.service && root.webAuthed && searchInput.text.trim() !== "") {
+          root.service.searchSpotify(searchInput.text, val, false)
+        }
+      }
+    }
+
+    PlainText {
+      width: parent.width
+      visible: !!(root.service && root.service.searchLoading && root.visibleSearchItems.length === 0)
+      text: root.strings ? root.strings.t("browse.loading") : "Loading..."
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      horizontalAlignment: Text.AlignHCenter
+      topPadding: Style.space(10)
+      bottomPadding: Style.space(10)
+    }
+
+    PlainText {
+      width: parent.width
+      visible: !!(root.service && !root.service.searchLoading && root.visibleSearchItems.length === 0)
+      text: searchInput.text.trim() === ""
+        ? (root.strings ? root.strings.t("browse.searchPrompt") : "Type to search Spotify")
+        : (root.strings ? root.strings.t("browse.noResults") : "No results")
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      horizontalAlignment: Text.AlignHCenter
+      topPadding: Style.space(10)
+      bottomPadding: Style.space(10)
+    }
+
+    ListView {
+      id: searchList
+      visible: root.visibleSearchItems.length > 0
+      width: parent.width
+      height: Math.min(contentHeight, Style.space(220))
+      clip: true
+      spacing: Style.space(2)
+      model: root.visibleSearchItems
+
+      delegate: TrackRow {
+        required property var modelData
+        required property int index
+
+        readonly property bool isTrack: !!(modelData && modelData.kind === "track")
+        width: searchList.width
+        bar: root.bar
+        title: modelData && modelData.title ? String(modelData.title) : ""
+        subtitle: {
+          if (!modelData) return ""
+          if (isTrack) return modelData.artist || ""
+          var tag = String(modelData.kind || "").toUpperCase()
+          return modelData.subtitle ? (tag + " · " + modelData.subtitle) : tag
+        }
+        durationMs: isTrack && modelData.durationMs ? Number(modelData.durationMs) : 0
+        hasCursor: root.activeTab === "search" && !root.inDetail && root.cursorIndex === index
+        showQueueButton: isTrack
+        queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"
+
+        onRowHovered: function(h) { if (h) root.cursorIndex = index }
+        onActivated: root.activateItem(modelData)
+        onQueueRequested: if (root.service && modelData && modelData.uri) root.service.addToQueue(String(modelData.uri))
+      }
+    }
+
+    Button {
+      anchors.horizontalCenter: parent.horizontalCenter
+      visible: !!(root.service && root.service.searchHasMore && !root.service.searchLoading && root.visibleSearchItems.length > 0)
+      text: root.strings ? root.strings.t("browse.loadMore") : "Load more"
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      onClicked: if (root.service) root.service.searchSpotify(searchInput.text, root.searchTypeFilter, true)
+    }
+  }
+
+  // Library tab
+  Column {
+    width: parent.width
+    visible: root.activeTab === "library" && root.webAuthed && !root.inDetail
+    spacing: Style.space(6)
+
+    ButtonGroup {
+      foreground: root.foreground
+      accent: Commons.Color.accent
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      focusable: false
+      value: root.service ? root.service.libraryKind : "liked"
+      options: [
+        { value: "liked", label: root.strings ? root.strings.t("browse.liked") : "Liked" },
+        { value: "recent", label: root.strings ? root.strings.t("browse.recent") : "Recent" },
+        { value: "albums", label: root.strings ? root.strings.t("browse.albums") : "Albums" },
+        { value: "artists", label: root.strings ? root.strings.t("browse.artists") : "Artists" }
+      ]
+      onChanged: function(val) {
+        root.cursorIndex = -1
+        if (root.service) root.service.fetchLibrary(val, false)
+      }
+    }
+
+    PlainText {
+      width: parent.width
+      visible: !!(root.service && root.service.libraryLoading && root.service.libraryItems.length === 0)
+      text: root.strings ? root.strings.t("browse.loading") : "Loading..."
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      horizontalAlignment: Text.AlignHCenter
+      topPadding: Style.space(12)
+      bottomPadding: Style.space(12)
+    }
+
+    ListView {
+      id: libraryList
+      visible: !!(root.service && root.service.libraryItems.length > 0)
+      width: parent.width
+      height: Math.min(contentHeight, Style.space(220))
+      clip: true
+      spacing: Style.space(2)
+      model: root.service ? root.service.libraryItems : []
+
+      delegate: TrackRow {
+        required property var modelData
+        required property int index
+
+        readonly property bool isTrack: !!(modelData && modelData.kind === "track")
+        width: libraryList.width
+        bar: root.bar
+        title: modelData && modelData.title ? String(modelData.title) : ""
+        subtitle: isTrack ? (modelData.artist || "") : (modelData && modelData.subtitle ? String(modelData.subtitle) : "")
+        durationMs: isTrack && modelData.durationMs ? Number(modelData.durationMs) : 0
+        hasCursor: root.activeTab === "library" && !root.inDetail && root.cursorIndex === index
+        showQueueButton: isTrack
+        queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"
+
+        onRowHovered: function(h) { if (h) root.cursorIndex = index }
+        onActivated: root.activateItem(modelData)
+        onQueueRequested: if (root.service && modelData && modelData.uri) root.service.addToQueue(String(modelData.uri))
+      }
+    }
+
+    Button {
+      anchors.horizontalCenter: parent.horizontalCenter
+      visible: !!(root.service && root.service.libraryHasMore && !root.service.libraryLoading)
+      text: root.strings ? root.strings.t("browse.loadMore") : "Load more"
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      fontSize: Style.font.caption
+      onClicked: if (root.service) root.service.fetchLibrary(root.service.libraryKind, true)
+    }
+  }
+}

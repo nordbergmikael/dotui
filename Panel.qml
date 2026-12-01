@@ -23,8 +23,6 @@ Panel {
   readonly property bool isPlaying: !!(svc && svc.isPlaying)
   readonly property bool isReady: isConnected && isLoggedIn
 
-  property int queueCursor: -1
-
   implicitWidth: barButton.implicitWidth
   implicitHeight: barButton.implicitHeight
 
@@ -47,9 +45,11 @@ Panel {
       svc.registerPanelOpen(root.opened)
     }
     if (root.opened) {
-      queueCursor = -1
       if (svc && isReady) svc.refreshQueue()
       Qt.callLater(function() {
+        if (panel.loadedContent && panel.loadedContent.browseView) {
+          panel.loadedContent.browseView.ensureTabLoaded()
+        }
         if (panel.loadedContent && panel.loadedContent.keyCatcher) {
           panel.loadedContent.keyCatcher.forceActiveFocus()
         }
@@ -116,48 +116,50 @@ Panel {
     popoutSwitching: root.popoutSwitching
     popoutSwitchClosing: root.popoutSwitchClosing
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(560))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(620))
     focusTarget: panel.loadedContent ? panel.loadedContent.keyCatcher : null
 
     content: Component {
       Item {
         id: panelRoot
         property alias keyCatcher: catcher
+        property alias browseView: browse
         width: parent ? parent.width : Style.space(380)
         implicitHeight: bodyCol.implicitHeight
 
         PanelKeyCatcher {
           id: catcher
           anchors.fill: parent
+          blocked: browse.inputFocused
 
-          onCloseRequested: root.close()
+          onCloseRequested: {
+            if (!browse.stepBack()) root.close()
+          }
+
+          onTabRequested: function(direction) {
+            if (root.isReady) browse.cycleTab(direction)
+          }
 
           onMoveRequested: function(dx, dy) {
-            if (!root.isReady || !root.svc) return
-            var count = root.svc.queueItems ? root.svc.queueItems.length : 0
-            if (dy !== 0 && count > 0) {
-              if (root.queueCursor < 0) root.queueCursor = 0
-              else root.queueCursor = Math.max(0, Math.min(count - 1, root.queueCursor + dy))
-            }
+            if (!root.isReady) return
+            if (dy !== 0) browse.moveCursor(dy)
           }
 
           onReturnRequested: {
-            if (!root.isReady || !root.svc) return
-            var items = root.svc.queueItems || []
-            if (root.queueCursor >= 0 && root.queueCursor < items.length) {
-              var item = items[root.queueCursor]
-              if (item && item.uri) root.svc.play(item.uri)
-            }
+            if (!root.isReady) return
+            browse.activateCursor()
           }
 
           onActivateRequested: {
             if (!root.isReady || !root.svc) return
-            if (root.queueCursor < 0) root.svc.playPause()
+            if (browse.cursorIndex < 0) root.svc.playPause()
           }
 
           onTextKey: function(ch, modifiers) {
             if (!root.isReady || !root.svc) return
-            if (ch === " ") root.svc.playPause()
+            if (ch === "/") browse.focusSearch()
+            else if (ch === "q") browse.queueCursorItem()
+            else if (ch === " ") root.svc.playPause()
             else if (ch === "n") root.svc.next()
             else if (ch === "p") root.svc.prev()
             else if (ch === "s") root.svc.toggleShuffle()
@@ -193,14 +195,13 @@ Panel {
               foreground: root.foreground
             }
 
-            Components.QueueView {
+            Components.BrowseView {
+              id: browse
               width: parent.width
               visible: root.isReady
               bar: root.bar
               service: root.svc
               strings: strings
-              cursorIndex: root.queueCursor
-              onCursorSelected: function(idx) { root.queueCursor = idx }
             }
           }
         }
