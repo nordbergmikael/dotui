@@ -10,6 +10,8 @@
   "player.deviceActive": "Aktiv",
   "player.activateDevice": "Aktivera",
   "player.shuffle": "Blanda",
+  "player.shuffleOn": "Blanda: På",
+  "player.shuffleOff": "Blanda: Av",
   "player.previous": "Föregående",
   "player.play": "Spela",
   "player.pause": "Pausa",

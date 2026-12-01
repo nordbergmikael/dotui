@@ -23,6 +23,8 @@ Column {
   readonly property int positionMs: service ? Math.max(0, Number(service.positionMs) || 0) : 0
   readonly property int volume: service ? Math.max(0, Math.min(100, Number(service.volume) || 0)) : 0
   readonly property string repeatMode: service ? String(service.repeatMode || "off") : "off"
+  readonly property bool shuffleActive: !!(service && service.shuffle)
+  readonly property bool repeatActive: repeatMode !== "off"
   readonly property string vizMode: service ? String(service.visualizerMode || "bars") : "off"
   readonly property string artUrl: service && service.trackArtUrl ? String(service.trackArtUrl) : ""
 
@@ -264,12 +266,24 @@ Column {
 
     Button {
       iconText: "󰒟"
-      foreground: root.foreground
-      selected: !!(root.service && root.service.shuffle)
-      tooltipText: root.strings ? root.strings.t("player.shuffle") : "Shuffle"
+      foreground: root.shuffleActive ? Commons.Color.accent : root.dim
+      selected: root.shuffleActive
+      bordered: root.shuffleActive
+      tooltipText: root.strings ? root.strings.t(root.shuffleActive ? "player.shuffleOn" : "player.shuffleOff") : "Shuffle"
       horizontalPadding: Style.spacing.controlPaddingX
       verticalPadding: Style.spacing.controlPaddingY
       onClicked: if (root.service) root.service.toggleShuffle()
+
+      Rectangle {
+        visible: root.shuffleActive
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Style.space(2)
+        width: 4
+        height: 4
+        radius: 2
+        color: Commons.Color.accent
+      }
     }
 
     Button {
@@ -303,8 +317,9 @@ Column {
 
     Button {
       iconText: root.repeatMode === "track" ? "󰑘" : "󰑖"
-      foreground: root.foreground
-      selected: root.repeatMode !== "off"
+      foreground: root.repeatActive ? Commons.Color.accent : root.dim
+      selected: root.repeatActive
+      bordered: root.repeatActive
       tooltipText: {
         if (!root.strings) return ""
         if (root.repeatMode === "track") return root.strings.t("player.repeatTrack")
@@ -314,6 +329,17 @@ Column {
       horizontalPadding: Style.spacing.controlPaddingX
       verticalPadding: Style.spacing.controlPaddingY
       onClicked: if (root.service) root.service.cycleRepeat()
+
+      Rectangle {
+        visible: root.repeatActive
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Style.space(2)
+        width: 4
+        height: 4
+        radius: 2
+        color: Commons.Color.accent
+      }
     }
   }
 

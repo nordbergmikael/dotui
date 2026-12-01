@@ -10,6 +10,8 @@
   "player.deviceActive": "Active",
   "player.activateDevice": "Activate",
   "player.shuffle": "Shuffle",
+  "player.shuffleOn": "Shuffle: On",
+  "player.shuffleOff": "Shuffle: Off",
   "player.previous": "Previous",
   "player.play": "Play",
   "player.pause": "Pause",

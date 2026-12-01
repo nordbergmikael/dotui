@@ -388,6 +388,18 @@ class SoloistState:
                 self.context = normalize_entity(msg.get("context"))
             return True
 
+        if ev_type == "options_changed":
+            self._apply_options(msg.get("options"), msg)
+            return True
+
+        if ev_type == "volume_changed":
+            if "volume" in msg:
+                try:
+                    self.volume = max(0, min(100, int(msg.get("volume"))))
+                except (TypeError, ValueError):
+                    pass
+            return True
+
         if ev_type in ("queue_changed", "queue"):
             if "upcoming" in msg:
                 items = msg.get("upcoming")

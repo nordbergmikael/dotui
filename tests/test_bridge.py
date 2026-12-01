@@ -327,6 +327,22 @@ class TestDotuiBridge(unittest.TestCase):
         self.assertEqual(snap["queueItems"][0]["artist"], "Artist A")
         self.assertEqual(snap["queueItems"][0]["uri"], "spotify:track:next1")
 
+    def test_options_changed_updates_shuffle_and_repeat(self) -> None:
+        state = bridge.SoloistState()
+        self.assertTrue(
+            state.apply_event({"type": "options_changed", "options": {"shuffle": True, "repeat": "track"}})
+        )
+        snap = state.snapshot()
+        self.assertTrue(snap["shuffle"])
+        self.assertEqual(snap["repeatMode"], "track")
+
+        self.assertTrue(
+            state.apply_event({"type": "options_changed", "options": {"shuffle": False, "repeat": "off"}})
+        )
+        snap2 = state.snapshot()
+        self.assertFalse(snap2["shuffle"])
+        self.assertEqual(snap2["repeatMode"], "off")
+
 
 if __name__ == "__main__":
     unittest.main()
