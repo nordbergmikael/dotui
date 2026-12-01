@@ -37,6 +37,10 @@ class SpotifyForbiddenError(SpotifyApiError):
     pass
 
 
+class SpotifyNotFoundError(SpotifyApiError):
+    pass
+
+
 def _bound_text(value: Any, max_len: int = MAX_TEXT_LEN) -> str:
     if value is None:
         return ""
@@ -283,6 +287,8 @@ class SpotifyApiClient:
                 raise SpotifyApiError(f"Rate limited by Spotify — retry in {retry}s")
             if status == 403:
                 raise SpotifyForbiddenError("Access restricted by Spotify API")
+            if status == 404:
+                raise SpotifyNotFoundError("Resource not found")
             if status >= 400:
                 msg = f"Spotify API error (HTTP {status})"
                 try:
@@ -351,7 +357,7 @@ class SpotifyApiClient:
         off = max(0, int(offset))
         try:
             data = self._get(f"/playlists/{pid}/items", {"limit": lim, "offset": off})
-        except SpotifyForbiddenError:
+        except (SpotifyForbiddenError, SpotifyNotFoundError):
             return {"items": [], "total": 0, "hasMore": False, "nextOffset": off, "restricted": True}
 
         raw_items = data.get("items") if isinstance(data.get("items"), list) else []
@@ -372,6 +378,17 @@ class SpotifyApiClient:
             "nextOffset": off + len(raw_items),
             "restricted": False,
         }
+
+    def get_playlist_metadata(self, playlist_id: str) -> dict[str, Any] | None:
+        pid = _validate_id(playlist_id)
+        try:
+            data = self._get(
+                f"/playlists/{pid}",
+                {"fields": "id,name,uri,images,owner(display_name,id),items(total),tracks(total)"},
+            )
+        except SpotifyApiError:
+            return None
+        return normalize_playlist(data)
 
     def search(
         self,

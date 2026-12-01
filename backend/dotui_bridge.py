@@ -24,6 +24,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from audio_meter import PipeWireAudioMeter
+from pinned_playlists import PinnedPlaylistsStore, parse_playlist_input
 from spotify_api import SpotifyApiClient, SpotifyApiError
 from spotify_auth import SpotifyAuthError, SpotifyAuthManager
 
@@ -610,6 +611,7 @@ class DotuiBridge:
             on_status_change=lambda status: self.emit({"event": "web_auth", "data": status})
         )
         self._api = SpotifyApiClient(self._auth)
+        self._pinned = PinnedPlaylistsStore()
         self._meter = PipeWireAudioMeter(
             emit_meter=lambda frame: self.emit({"event": "audio_meter", "data": frame}),
             emit_format=lambda fmt: self.emit({"event": "audio_format", "data": fmt}),
@@ -780,6 +782,16 @@ class DotuiBridge:
             )
             return
 
+        if action == "pin_playlist":
+            self._web_pool.submit(self._run_pin_playlist, msg)
+            return
+
+        if action == "unpin_playlist":
+            pid = str(msg.get("playlistId") or "").strip()
+            self._pinned.remove(pid)
+            self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
+            return
+
         if action in (
             "web_playlists",
             "web_playlist_items",
@@ -838,6 +850,41 @@ class DotuiBridge:
                 "data": {},
                 "error": bound_text(str(exc), 200),
             })
+
+    def _run_pin_playlist(self, msg: dict[str, Any]) -> None:
+        raw_input = str(msg.get("input") or "").strip()
+        custom_title = str(msg.get("title") or "").strip()
+        parsed = parse_playlist_input(raw_input)
+        if not parsed:
+            self.emit({
+                "event": "pin_result",
+                "ok": False,
+                "error": "Invalid Spotify playlist link or URI",
+            })
+            return
+        pid, _uri = parsed
+        meta: dict[str, Any] | None = None
+        try:
+            meta = self._api.get_playlist_metadata(pid)
+        except Exception:  # noqa: BLE001
+            meta = None
+        title = custom_title or (str(meta.get("title") or "") if meta else "")
+        owner = str(meta.get("owner") or "") if meta else ""
+        art_url = str(meta.get("artUrl") or "") if meta else ""
+        item_count = int(meta.get("itemCount") or 0) if meta else 0
+        try:
+            self._pinned.add(
+                raw_input,
+                title=title,
+                owner=owner,
+                art_url=art_url,
+                item_count=item_count,
+            )
+        except (ValueError, OSError) as exc:
+            self.emit({"event": "pin_result", "ok": False, "error": bound_text(str(exc), 200)})
+            return
+        self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
+        self.emit({"event": "pin_result", "ok": True, "error": ""})
 
     def _force_reconnect(self) -> None:
         with self._ws_lock:
@@ -959,6 +1006,7 @@ class DotuiBridge:
 
     def run(self) -> None:
         self.emit({"event": "web_auth", "data": self._auth.status()})
+        self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
         worker = threading.Thread(target=self._ws_loop, daemon=True)
         worker.start()
         try:

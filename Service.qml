@@ -75,9 +75,39 @@ QtObject {
 
   // Web API browse data
   property var playlists: []
+  property var pinnedPlaylists: []
+  property bool pinPending: false
+  property string pinError: ""
   property bool playlistsLoading: false
   property bool playlistsHasMore: false
   property int playlistsNextOffset: 0
+
+  readonly property var displayPlaylists: {
+    var out = []
+    var seen = ({})
+    var pl = Array.isArray(playlists) ? playlists : []
+    for (var i = 0; i < pl.length; i++) {
+      if (pl[i] && pl[i].isLiked) {
+        out.push(pl[i])
+        if (pl[i].id) seen[String(pl[i].id)] = true
+      }
+    }
+    var pin = Array.isArray(pinnedPlaylists) ? pinnedPlaylists : []
+    for (var j = 0; j < pin.length; j++) {
+      var pItem = pin[j]
+      if (pItem && pItem.id && !seen[String(pItem.id)]) {
+        seen[String(pItem.id)] = true
+        out.push(pItem)
+      }
+    }
+    for (var k = 0; k < pl.length; k++) {
+      var item = pl[k]
+      if (!item || item.isLiked) continue
+      if (item.id && seen[String(item.id)]) continue
+      out.push(item)
+    }
+    return out
+  }
 
   property string searchQuery: ""
   property string searchTypeFilter: "all"
@@ -269,6 +299,22 @@ QtObject {
   }
 
   // Spotify Web API browse calls
+  function pinPlaylist(input, title) {
+    pinPending = true
+    pinError = ""
+    sendCommand({
+      action: "pin_playlist",
+      input: String(input || "").trim(),
+      title: String(title || "").trim()
+    })
+  }
+
+  function unpinPlaylist(playlistId) {
+    var pid = String(playlistId || "").trim()
+    if (!pid) return
+    sendCommand({ action: "unpin_playlist", playlistId: pid })
+  }
+
   function fetchPlaylists(append) {
     if (!webAuthenticated) return
     var reqId = nextReqId()
@@ -557,6 +603,17 @@ QtObject {
 
     if (msg.event === "web_result") {
       handleWebResult(msg)
+      return
+    }
+
+    if (msg.event === "pinned_playlists" && msg.data && typeof msg.data === "object") {
+      pinnedPlaylists = Array.isArray(msg.data.items) ? msg.data.items : []
+      return
+    }
+
+    if (msg.event === "pin_result") {
+      pinPending = false
+      pinError = msg.ok ? "" : String(msg.error || "")
       return
     }
 

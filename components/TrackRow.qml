@@ -21,9 +21,13 @@ BorderSurface {
   property bool hasCursor: false
   property bool showQueueButton: false
   property string queueTooltip: ""
+  property bool showSecondaryButton: false
+  property string secondaryIcon: "󰅖"
+  property string secondaryTooltip: ""
 
   signal activated()
   signal queueRequested()
+  signal secondaryRequested()
   signal rowHovered(bool hovered)
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -94,6 +98,7 @@ BorderSurface {
           - (artBox.visible ? artBox.width + Style.space(8) : 0)
           - (playingGlyph.visible ? playingGlyph.implicitWidth + Style.space(8) : 0)
           - (durationLabel.visible ? durationLabel.implicitWidth + Style.space(8) : 0)
+          - (secondaryBtn.visible ? secondaryBtn.implicitWidth + Style.space(8) : 0)
           - (queueBtn.visible ? queueBtn.implicitWidth + Style.space(8) : 0)
       )
       spacing: Style.space(1)
@@ -141,6 +146,18 @@ BorderSurface {
     }
 
     Button {
+      id: secondaryBtn
+      visible: root.showSecondaryButton
+      anchors.verticalCenter: parent.verticalCenter
+      iconText: root.secondaryIcon
+      tooltipText: root.secondaryTooltip
+      foreground: root.foreground
+      horizontalPadding: Style.space(4)
+      verticalPadding: Style.space(2)
+      onClicked: root.secondaryRequested()
+    }
+
+    Button {
       id: queueBtn
       visible: root.showQueueButton
       anchors.verticalCenter: parent.verticalCenter
@@ -156,7 +173,8 @@ BorderSurface {
   MouseArea {
     id: mouseArea
     anchors.fill: parent
-    anchors.rightMargin: queueBtn.visible ? queueBtn.width + Style.space(8) : 0
+    anchors.rightMargin: (queueBtn.visible ? queueBtn.width + Style.space(8) : 0)
+      + (secondaryBtn.visible ? secondaryBtn.width + Style.space(8) : 0)
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
     onEntered: root.rowHovered(true)

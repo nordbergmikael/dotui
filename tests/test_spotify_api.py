@@ -113,11 +113,17 @@ class TestSpotifyApi(unittest.TestCase):
         self.assertFalse(res["restricted"])
         self.assertEqual([t["title"] for t in res["items"]], ["Track 2026", "Track Legacy"])
 
-        # 403 on non-owned playlist returns restricted: True instead of crashing
+        # 403 and 404 on non-owned/editorial playlists return restricted: True instead of crashing
         client_403 = api.SpotifyApiClient(FakeAuth(), http_fn=lambda _u, _t: (403, {}, b"{}"))  # type: ignore[arg-type]
         res_403 = client_403.get_playlist_items("37i9dQZF1DXcBWIGoYBM5M")
         self.assertTrue(res_403["restricted"])
         self.assertEqual(res_403["items"], [])
+
+        client_404 = api.SpotifyApiClient(FakeAuth(), http_fn=lambda _u, _t: (404, {}, b"{}"))  # type: ignore[arg-type]
+        res_404 = client_404.get_playlist_items("37i9dQZF1DXcBWIGoYBM5M")
+        self.assertTrue(res_404["restricted"])
+        self.assertEqual(res_404["items"], [])
+        self.assertIsNone(client_404.get_playlist_metadata("37i9dQZF1DXcBWIGoYBM5M"))
 
     def test_search_clamps_limit_to_10(self) -> None:
         seen_urls: list[str] = []

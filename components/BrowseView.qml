@@ -13,10 +13,11 @@ Column {
   property string activeTab: "playlists"
   property string searchTypeFilter: "all"
   property int cursorIndex: -1
+  property bool showPinForm: false
 
   readonly property bool inDetail: !!(service && service.detailKind !== "")
   readonly property bool webAuthed: !!(service && service.webAuthenticated)
-  readonly property bool inputFocused: searchInput.activeFocus || authCard.inputFocused
+  readonly property bool inputFocused: searchInput.activeFocus || authCard.inputFocused || pinUrlInput.activeFocus || pinNameInput.activeFocus
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.45)
@@ -50,6 +51,16 @@ Column {
   }
 
   function stepBack() {
+    if (pinUrlInput.activeFocus || pinNameInput.activeFocus) {
+      pinUrlInput.focus = false
+      pinNameInput.focus = false
+      showPinForm = false
+      return true
+    }
+    if (showPinForm) {
+      showPinForm = false
+      return true
+    }
     if (searchInput.activeFocus) {
       searchInput.focus = false
       return true
@@ -120,7 +131,7 @@ Column {
       }
       return dItems
     }
-    if (activeTab === "playlists") return service.playlists || []
+    if (activeTab === "playlists") return service.displayPlaylists || []
     if (activeTab === "search") return visibleSearchItems
     if (activeTab === "library") return service.libraryItems || []
     return []
@@ -204,6 +215,10 @@ Column {
   }
 
   function activateCursor() {
+    if (inDetail && service && service.detailRestricted && service.detailUri !== "") {
+      service.play(service.detailUri)
+      return true
+    }
     if (cursorIndex < 0 || cursorIndex >= activeListItems.length) return false
     activateItem(activeListItems[cursorIndex])
     return true
@@ -366,16 +381,45 @@ Column {
       bottomPadding: Style.space(12)
     }
 
-    PlainText {
+    BorderSurface {
       width: parent.width
       visible: !!(root.service && root.service.detailRestricted)
-      wrapMode: Text.WordWrap
-      text: root.strings ? root.strings.t("browse.playlistRestricted") : ""
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.bodySmall
-      topPadding: Style.space(8)
-      bottomPadding: Style.space(8)
+      implicitHeight: restrictedCol.implicitHeight + Style.space(20)
+      radius: Style.spacing.labelGap
+      color: Style.normalFillFor(root.foreground, Commons.Color.accent)
+      borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+
+      Column {
+        id: restrictedCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.margins: Style.space(10)
+        spacing: Style.space(10)
+
+        PlainText {
+          width: parent.width
+          wrapMode: Text.WordWrap
+          text: root.strings ? root.strings.t("browse.playlistRestricted") : ""
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
+
+        Button {
+          anchors.horizontalCenter: parent.horizontalCenter
+          visible: !!(root.service && root.service.detailUri !== "")
+          iconText: "󰐊"
+          text: root.strings ? root.strings.t("browse.playPlaylistNow") : "Play playlist"
+          bordered: true
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          fontSize: Style.font.bodySmall
+          horizontalPadding: Style.space(12)
+          verticalPadding: Style.space(5)
+          onClicked: if (root.service && root.service.detailUri !== "") root.service.play(root.service.detailUri)
+        }
+      }
     }
 
     ListView {
@@ -467,9 +511,136 @@ Column {
     visible: root.activeTab === "playlists" && root.webAuthed && !root.inDetail
     spacing: Style.space(6)
 
+    Connections {
+      target: root.service
+      function onPinPendingChanged() {
+        if (root.service && !root.service.pinPending && root.service.pinError === "" && root.showPinForm) {
+          pinUrlInput.text = ""
+          pinNameInput.text = ""
+          pinUrlInput.focus = false
+          pinNameInput.focus = false
+          root.showPinForm = false
+        }
+      }
+    }
+
+    Item {
+      width: parent.width
+      height: pinToggleBtn.implicitHeight
+
+      Button {
+        id: pinToggleBtn
+        anchors.right: parent.right
+        iconText: "󰐃"
+        text: root.strings ? root.strings.t("browse.pinPlaylist") : "Pin playlist"
+        selected: root.showPinForm
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.caption
+        horizontalPadding: Style.space(6)
+        verticalPadding: Style.space(2)
+        onClicked: {
+          root.showPinForm = !root.showPinForm
+          if (root.showPinForm) {
+            if (root.service) root.service.pinError = ""
+            Qt.callLater(function() { pinUrlInput.forceActiveFocus() })
+          }
+        }
+      }
+    }
+
+    BorderSurface {
+      width: parent.width
+      visible: root.showPinForm
+      implicitHeight: pinFormCol.implicitHeight + Style.space(16)
+      radius: Style.spacing.labelGap
+      color: Style.normalFillFor(root.foreground, Commons.Color.accent)
+      borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+
+      Column {
+        id: pinFormCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.margins: Style.space(8)
+        spacing: Style.space(6)
+
+        TextField {
+          id: pinUrlInput
+          width: parent.width
+          foreground: root.foreground
+          accent: Commons.Color.accent
+          font.family: root.fontFamily
+          placeholderText: root.strings ? root.strings.t("browse.pinUrlPlaceholder") : "Spotify playlist link or URI..."
+          onAccepted: if (root.service && text.trim() !== "") root.service.pinPlaylist(text, pinNameInput.text)
+          Keys.onEscapePressed: {
+            focus = false
+            root.showPinForm = false
+          }
+        }
+
+        TextField {
+          id: pinNameInput
+          width: parent.width
+          foreground: root.foreground
+          accent: Commons.Color.accent
+          font.family: root.fontFamily
+          placeholderText: root.strings ? root.strings.t("browse.pinNamePlaceholder") : "Name (optional)"
+          onAccepted: if (root.service && pinUrlInput.text.trim() !== "") root.service.pinPlaylist(pinUrlInput.text, text)
+          Keys.onEscapePressed: {
+            focus = false
+            root.showPinForm = false
+          }
+        }
+
+        PlainText {
+          width: parent.width
+          visible: !!(root.service && root.service.pinError !== "")
+          wrapMode: Text.WordWrap
+          text: root.service ? String(root.service.pinError || "") : ""
+          color: root.bar ? root.bar.urgent : Commons.Color.urgent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
+        Row {
+          anchors.right: parent.right
+          spacing: Style.space(6)
+
+          Button {
+            text: root.strings ? root.strings.t("web.cancel") : "Cancel"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(8)
+            verticalPadding: Style.space(3)
+            onClicked: {
+              pinUrlInput.focus = false
+              pinNameInput.focus = false
+              root.showPinForm = false
+            }
+          }
+
+          Button {
+            text: root.strings ? root.strings.t("browse.pinAdd") : "Pin"
+            iconText: "󰐃"
+            bordered: true
+            enabled: !!(root.service && !root.service.pinPending && pinUrlInput.text.trim() !== "")
+            opacity: enabled ? 1.0 : 0.45
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(8)
+            verticalPadding: Style.space(3)
+            onClicked: if (root.service) root.service.pinPlaylist(pinUrlInput.text, pinNameInput.text)
+          }
+        }
+      }
+    }
+
     PlainText {
       width: parent.width
-      visible: !!(root.service && root.service.playlistsLoading && root.service.playlists.length === 0)
+      visible: !!(root.service && root.service.playlistsLoading && root.service.displayPlaylists.length === 0)
       text: root.strings ? root.strings.t("browse.loading") : "Loading..."
       color: root.dim
       font.family: root.fontFamily
@@ -481,7 +652,7 @@ Column {
 
     PlainText {
       width: parent.width
-      visible: !!(root.service && !root.service.playlistsLoading && root.service.playlists.length === 0)
+      visible: !!(root.service && !root.service.playlistsLoading && root.service.displayPlaylists.length === 0)
       text: root.strings ? root.strings.t("browse.playlistsEmpty") : "No playlists found"
       color: root.dim
       font.family: root.fontFamily
@@ -493,12 +664,12 @@ Column {
 
     ListView {
       id: playlistsList
-      visible: !!(root.service && root.service.playlists.length > 0)
+      visible: !!(root.service && root.service.displayPlaylists.length > 0)
       width: parent.width
       height: Math.min(contentHeight, Style.space(260))
       clip: true
       spacing: Style.space(2)
-      model: root.service ? root.service.playlists : []
+      model: root.service ? root.service.displayPlaylists : []
 
       delegate: TrackRow {
         required property var modelData
@@ -508,7 +679,7 @@ Column {
         bar: root.bar
         showArt: true
         artUrl: modelData && modelData.artUrl ? String(modelData.artUrl) : ""
-        fallbackIcon: modelData && modelData.isLiked ? "󰋑" : "󰲸"
+        fallbackIcon: modelData && modelData.isLiked ? "󰋑" : (modelData && modelData.isPinned ? "󰐃" : "󰲸")
         actionIcon: "󰐊"
         title: modelData && modelData.isLiked
           ? (root.strings ? root.strings.t("browse.likedSongs") : "Liked Songs")
@@ -516,6 +687,10 @@ Column {
         subtitle: {
           if (!modelData) return ""
           var count = Number(modelData.itemCount) || 0
+          if (modelData.isPinned && count === 0 && !modelData.owner) {
+            return root.strings ? root.strings.t("browse.pinnedLabel") : "Pinned"
+          }
+          if (count === 0 && modelData.owner) return String(modelData.owner)
           var countStr = root.strings
             ? root.strings.tn("browse.tracksCount", count).arg(Commons.I18n.formatNumber(count, 0))
             : (count + " tracks")
@@ -526,10 +701,14 @@ Column {
         playbackActive: !!(root.service && root.service.isPlaying)
         showQueueButton: !!(modelData && modelData.uri && String(modelData.uri) !== "")
         queueTooltip: root.strings ? root.strings.t("browse.playAll") : "Play"
+        showSecondaryButton: !!(modelData && modelData.isPinned)
+        secondaryIcon: "󰅖"
+        secondaryTooltip: root.strings ? root.strings.t("browse.unpinPlaylist") : "Unpin playlist"
 
         onRowHovered: function(h) { if (h) root.cursorIndex = index }
         onActivated: root.activateItem(modelData)
         onQueueRequested: if (root.service && modelData && modelData.uri) root.service.play(String(modelData.uri))
+        onSecondaryRequested: if (root.service && modelData && modelData.id) root.service.unpinPlaylist(String(modelData.id))
       }
     }
 
