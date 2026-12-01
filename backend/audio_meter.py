@@ -12,17 +12,30 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
-try:
-    import numpy as np  # type: ignore
-except ImportError:  # pragma: no cover
-    np = None
+_np_mod: Any = None
+_np_checked = False
+
+
+def _get_numpy() -> Any:
+    global _np_mod, _np_checked
+    if not _np_checked:
+        _np_checked = True
+        try:
+            import numpy as _np  # type: ignore
+
+            _np_mod = _np
+        except ImportError:
+            _np_mod = None
+    return _np_mod
 
 SAMPLE_RATE = 44100
 CHANNELS = 2
@@ -163,6 +176,7 @@ class AudioAnalyzer:
         }
 
     def _compute_raw_numpy(self, pcm_bytes: bytes) -> tuple[float, float, bool, bool, list[float]]:
+        np = _get_numpy()
         samples = np.frombuffer(pcm_bytes, dtype="<f4")
         n_frames = len(samples) // 2
         if n_frames < 16:
@@ -245,7 +259,7 @@ class AudioAnalyzer:
         return _amp_to_norm(rms_l), _amp_to_norm(rms_r), max_l >= 0.98, max_r >= 0.98, raw_bars
 
     def process_pcm(self, pcm_bytes: bytes, dt: float = 0.04, force_stdlib: bool = False) -> dict[str, Any]:
-        if np is not None and not force_stdlib:
+        if not force_stdlib and _get_numpy() is not None:
             vu_l, vu_r, clip_l, clip_r, raw_bars = self._compute_raw_numpy(pcm_bytes)
         else:
             vu_l, vu_r, clip_l, clip_r, raw_bars = self._compute_raw_stdlib(pcm_bytes)
@@ -298,17 +312,25 @@ class PipeWireAudioMeter:
     def configure(self, enabled: bool, high_rate: bool) -> None:
         with self._lock:
             was_enabled = self._enabled
+            was_high = self._high_rate
             self._enabled = bool(enabled)
             self._high_rate = bool(high_rate)
             if self._enabled and (self._thread is None or not self._thread.is_alive()):
                 self._stop.clear()
                 self._thread = threading.Thread(target=self._loop, daemon=True)
                 self._thread.start()
-            if was_enabled and not self._enabled:
+            if (was_enabled and not self._enabled) or (self._enabled and was_high != self._high_rate and self._native_binary() is not None):
                 self._terminate_proc_locked()
         self._wake.set()
         if was_enabled and not enabled:
             self._emit_meter(self._analyzer.reset())
+
+    @staticmethod
+    def _native_binary() -> Path | None:
+        candidate = Path(__file__).resolve().with_name("dotui-meter")
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+        return None
 
     def _terminate_proc_locked(self) -> None:
         proc = self._proc
@@ -336,15 +358,62 @@ class PipeWireAudioMeter:
         if thread is not None and thread.is_alive():
             thread.join(timeout=1.5)
 
-    def _loop(self) -> None:
-        pw_cat = shutil.which("pw-cat")
-        if not pw_cat:
+    def _run_native_once(self, native_bin: Path, high_rate: bool) -> None:
+        cmd = [str(native_bin), "--target", self._target, "--fps", "25" if high_rate else "12"]
+        if not high_rate:
+            cmd.append("--mini-only")
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+        except OSError:
+            self._wake.wait(2.0)
             return
 
+        with self._lock:
+            if not self._enabled or self._stop.is_set() or self._high_rate != high_rate:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+                return
+            self._proc = proc  # type: ignore[assignment]
+
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if self._stop.is_set():
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                ev = msg.get("event")
+                data = msg.get("data")
+                if ev == "audio_meter" and isinstance(data, dict):
+                    self._emit_meter(data)
+                elif ev == "audio_format" and isinstance(data, dict):
+                    self._emit_format(data)
+        except OSError:
+            pass
+        finally:
+            with self._lock:
+                if self._proc is proc:
+                    self._terminate_proc_locked()
+
+    def _loop(self) -> None:
         while not self._stop.is_set():
             self._wake.clear()
             with self._lock:
                 enabled = self._enabled
+                high_rate = self._high_rate
             if not enabled:
                 self._wake.wait(1.0)
                 continue
@@ -352,6 +421,22 @@ class PipeWireAudioMeter:
             fmt = query_pipewire_format(self._target)
             if fmt:
                 self._emit_format(fmt)
+
+            native_bin = self._native_binary()
+            if native_bin is not None:
+                self._run_native_once(native_bin, high_rate)
+                if not self._stop.is_set():
+                    with self._lock:
+                        still_enabled = self._enabled
+                        mode_changed = self._high_rate != high_rate
+                    if still_enabled and not mode_changed:
+                        self._wake.wait(1.0)
+                continue
+
+            pw_cat = shutil.which("pw-cat")
+            if not pw_cat:
+                self._wake.wait(2.0)
+                continue
 
             cmd = [
                 pw_cat,

@@ -19,7 +19,15 @@ rsync -a --delete \
   --exclude 'tests/' \
   --exclude '__pycache__/' \
   --exclude '*.pyc' \
+  --exclude 'backend/dotui-meter' \
   "${REPO_DIR}/" "${TARGET_DIR}/"
+
+if command -v gcc >/dev/null 2>&1 && pkg-config --exists libpipewire-0.3; then
+  # shellcheck disable=SC2046
+  gcc -O2 -Wall -Wextra "${TARGET_DIR}/backend/dotui_meter.c" \
+    $(pkg-config --cflags --libs libpipewire-0.3) -lm \
+    -o "${TARGET_DIR}/backend/dotui-meter"
+fi
 
 omarchy plugin validate "${TARGET_DIR}"
 

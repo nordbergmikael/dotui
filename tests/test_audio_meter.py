@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import json
 import math
+import shutil
 import struct
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -74,6 +77,40 @@ class TestAudioMeter(unittest.TestCase):
                 res_clip = az.process_pcm(clip_pcm, force_stdlib=force_stdlib)
                 self.assertTrue(res_clip["clipL"])
                 self.assertFalse(res_clip["clipR"])
+
+    def test_native_c_meter_stdin_test(self) -> None:
+        native_bin = ROOT / "backend" / "dotui-meter"
+        if not native_bin.is_file():
+            self.skipTest("native dotui-meter binary not compiled")
+
+        pcm = _make_stereo_sine(100.0, n_frames=4096, amp_l=0.99, amp_r=0.0)
+        proc = subprocess.run(
+            [str(native_bin), "--fps", "25", "--stdin-test"],
+            input=pcm,
+            capture_output=True,
+            check=True,
+        )
+        lines = [json.loads(l) for l in proc.stdout.decode("utf-8").splitlines() if l.strip()]
+        self.assertGreaterEqual(len(lines), 1)
+        data = lines[-1]["data"]
+        self.assertEqual(len(data["bars"]), 20)
+        self.assertEqual(len(data["mini"]), 4)
+        self.assertGreater(max(data["bars"][:5]), max(data["bars"][15:]))
+        self.assertGreater(data["vuL"], 0.5)
+        self.assertEqual(data["vuR"], 0.0)
+        self.assertTrue(data["clipL"])
+
+        # Mini-only mode emits compact 4-bar payload only
+        proc_mini = subprocess.run(
+            [str(native_bin), "--fps", "12", "--mini-only", "--stdin-test"],
+            input=pcm,
+            capture_output=True,
+            check=True,
+        )
+        mini_lines = [json.loads(l) for l in proc_mini.stdout.decode("utf-8").splitlines() if l.strip()]
+        self.assertGreaterEqual(len(mini_lines), 1)
+        self.assertEqual(list(mini_lines[-1]["data"].keys()), ["mini"])
+        self.assertEqual(len(mini_lines[-1]["data"]["mini"]), 4)
 
 
 if __name__ == "__main__":
