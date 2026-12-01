@@ -19,6 +19,19 @@ Column {
     clientIdInput.focus = false
   }
 
+  function syncClientIdFromService() {
+    if (!root.service || clientIdInput.activeFocus) return
+    var next = String(root.service.webClientId || "")
+    if (next !== "" && clientIdInput.text !== next) clientIdInput.text = next
+  }
+
+  Component.onCompleted: syncClientIdFromService()
+
+  Connections {
+    target: root.service
+    function onWebClientIdChanged() { root.syncClientIdFromService() }
+  }
+
   spacing: Style.space(10)
 
   PlainText {
@@ -65,7 +78,7 @@ Column {
       PlainText {
         width: parent.width
         wrapMode: Text.WrapAnywhere
-        text: root.service ? root.service.webRedirectUri : "http://127.0.0.1:8888/callback"
+        text: root.service && root.service.webRedirectUri ? String(root.service.webRedirectUri) : "http://127.0.0.1:8888/callback"
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
@@ -84,7 +97,6 @@ Column {
       accent: Commons.Color.accent
       font.family: root.fontFamily
       placeholderText: root.strings ? root.strings.t("web.clientIdPlaceholder") : "Spotify Client ID"
-      text: root.service ? root.service.webClientId : ""
       onAccepted: {
         if (root.service) root.service.saveClientId(text)
         focus = false
@@ -108,9 +120,9 @@ Column {
 
   PlainText {
     width: parent.width
-    visible: !!(root.service && root.service.webAuthError !== "")
+    visible: !!(root.service && root.service.webAuthError && String(root.service.webAuthError) !== "")
     wrapMode: Text.WordWrap
-    text: root.service ? root.service.webAuthError : ""
+    text: root.service ? String(root.service.webAuthError || "") : ""
     color: bar ? bar.urgent : Commons.Color.urgent
     font.family: root.fontFamily
     font.pixelSize: Style.font.caption
@@ -134,11 +146,19 @@ Column {
         : (root.strings ? root.strings.t("web.signIn") : "Sign in with Spotify")
       iconText: "󰓇"
       bordered: true
-      enabled: !!(root.service && root.service.webHasClientId && !root.service.webAuthorizing)
+      enabled: !!(root.service && !root.service.webAuthorizing && (root.service.webHasClientId || clientIdInput.text.trim().length >= 16))
       opacity: enabled ? 1.0 : 0.45
       foreground: root.foreground
       fontFamily: root.fontFamily
-      onClicked: if (root.service) root.service.startWebLogin()
+      onClicked: {
+        if (!root.service) return
+        var typed = clientIdInput.text.trim()
+        if (typed !== "" && typed !== String(root.service.webClientId || "")) {
+          root.service.saveClientId(typed)
+        }
+        clientIdInput.focus = false
+        root.service.startWebLogin()
+      }
     }
   }
 }

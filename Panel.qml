@@ -115,7 +115,7 @@ Panel {
     open: root.opened
     popoutSwitching: root.popoutSwitching
     popoutSwitchClosing: root.popoutSwitchClosing
-    contentWidth: panel.fittedContentWidth(Style.space(380))
+    contentWidth: panel.fittedContentWidth(Style.space(420))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(620))
     focusTarget: panel.loadedContent ? panel.loadedContent.keyCatcher : null
 
@@ -124,7 +124,7 @@ Panel {
         id: panelRoot
         property alias keyCatcher: catcher
         property alias browseView: browse
-        width: parent ? parent.width : Style.space(380)
+        width: parent ? parent.width : Style.space(420)
         implicitHeight: bodyCol.implicitHeight
 
         PanelKeyCatcher {
