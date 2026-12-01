@@ -100,9 +100,9 @@ Panel {
       width: Style.bar.iconCanvas
       height: Style.bar.iconCanvas
 
-      Row {
+      Item {
         anchors.centerIn: parent
-        spacing: 2
+        width: 14
         height: Style.bar.iconSize
 
         Repeater {
@@ -111,6 +111,8 @@ Panel {
             required property int index
             readonly property var mini: root.svc && Array.isArray(root.svc.meterMini) ? root.svc.meterMini : []
             readonly property real lvl: index < mini.length ? Math.max(0.15, Math.min(1.0, Number(mini[index]) || 0.15)) : 0.15
+            x: index * 4
+            y: 0
             width: 2
             height: parent.height
 
