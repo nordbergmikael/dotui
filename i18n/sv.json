@@ -73,5 +73,14 @@
   "browse.tracksCount": {
     "one": "%1 låt",
     "other": "%1 låtar"
-  }
+  },
+  "help.title": "Tangentbordsgenvägar",
+  "help.playPause": "Space · Spela / pausa",
+  "help.navigate": "↑↓ / j k · Navigera · ←→ / h l · Filter / tillbaka",
+  "help.select": "Enter · Spela / öppna · q · Lägg i kö",
+  "help.tabs": "Tab / Shift+Tab · Byt flik",
+  "help.search": "/ · Sök på Spotify",
+  "help.skip": "n / p · Nästa / föregående låt",
+  "help.shuffleRepeat": "s · Blanda · r · Repetera · a · Aktivera enhet",
+  "help.volume": "+ / - · Volym · ? · Visa hjälp · Esc · Tillbaka / stäng"
 }

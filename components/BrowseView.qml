@@ -99,11 +99,69 @@ Column {
     if (!service) return []
     if (activeTab === "queue") return service.queueItems || []
     if (!webAuthed) return []
-    if (inDetail) return service.detailItems || []
+    if (inDetail) {
+      var dItems = service.detailItems || []
+      if (service.detailKind === "artist") {
+        return dItems.concat(service.detailAlbums || [])
+      }
+      return dItems
+    }
     if (activeTab === "playlists") return service.playlists || []
     if (activeTab === "search") return visibleSearchItems
     if (activeTab === "library") return service.libraryItems || []
     return []
+  }
+
+  onCursorIndexChanged: {
+    if (cursorIndex < 0) return
+    if (inDetail) {
+      var dCount = service && service.detailItems ? service.detailItems.length : 0
+      if (cursorIndex < dCount) detailList.positionViewAtIndex(cursorIndex, ListView.Contain)
+      else if (service && service.detailKind === "artist") {
+        artistAlbumsList.positionViewAtIndex(cursorIndex - dCount, ListView.Contain)
+      }
+    } else if (activeTab === "playlists") {
+      playlistsList.positionViewAtIndex(cursorIndex, ListView.Contain)
+    } else if (activeTab === "search") {
+      searchList.positionViewAtIndex(cursorIndex, ListView.Contain)
+    } else if (activeTab === "library") {
+      libraryList.positionViewAtIndex(cursorIndex, ListView.Contain)
+    }
+  }
+
+  function handleHorizontal(dx) {
+    if (!service || dx === 0) return
+    if (inDetail) {
+      if (dx < 0) {
+        service.closeDetail()
+        cursorIndex = -1
+      }
+      return
+    }
+    if (dx > 0 && cursorIndex >= 0 && cursorIndex < activeListItems.length) {
+      var item = activeListItems[cursorIndex]
+      var kind = item ? String(item.kind || "track") : "track"
+      if (kind === "playlist" || kind === "artist" || kind === "album") {
+        activateItem(item)
+        return
+      }
+    }
+    if (activeTab === "library" && webAuthed) {
+      var libOrder = ["liked", "recent", "albums", "artists"]
+      var lIdx = libOrder.indexOf(service.libraryKind || "liked")
+      if (lIdx < 0) lIdx = 0
+      var nextLib = libOrder[(lIdx + (dx > 0 ? 1 : -1) + libOrder.length) % libOrder.length]
+      cursorIndex = -1
+      service.fetchLibrary(nextLib, false)
+    } else if (activeTab === "search" && webAuthed) {
+      var filterOrder = ["all", "track", "artist", "album", "playlist"]
+      var fIdx = filterOrder.indexOf(searchTypeFilter)
+      if (fIdx < 0) fIdx = 0
+      var nextFilter = filterOrder[(fIdx + (dx > 0 ? 1 : -1) + filterOrder.length) % filterOrder.length]
+      searchTypeFilter = nextFilter
+      cursorIndex = -1
+      if (searchInput.text.trim() !== "") service.searchSpotify(searchInput.text, nextFilter, false)
+    }
   }
 
   function moveCursor(dy) {
@@ -349,10 +407,14 @@ Column {
 
       delegate: TrackRow {
         required property var modelData
+        required property int index
+        readonly property int combinedIdx: (root.service && root.service.detailItems ? root.service.detailItems.length : 0) + index
         width: artistAlbumsList.width
         bar: root.bar
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: modelData && modelData.releaseDate ? String(modelData.releaseDate) : ""
+        hasCursor: root.inDetail && root.cursorIndex === combinedIdx
+        onRowHovered: function(h) { if (h) root.cursorIndex = combinedIdx }
         onActivated: if (root.service && modelData) root.service.openAlbum(modelData.id, modelData.title, modelData.uri, false)
       }
     }

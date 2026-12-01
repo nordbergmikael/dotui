@@ -73,5 +73,14 @@
   "browse.tracksCount": {
     "one": "%1 track",
     "other": "%1 tracks"
-  }
+  },
+  "help.title": "Keyboard shortcuts",
+  "help.playPause": "Space · Play / pause",
+  "help.navigate": "↑↓ / j k · Move · ←→ / h l · Filter / back",
+  "help.select": "Enter · Play or open · q · Add to queue",
+  "help.tabs": "Tab / Shift+Tab · Switch tab",
+  "help.search": "/ · Search Spotify",
+  "help.skip": "n / p · Next / previous track",
+  "help.shuffleRepeat": "s · Shuffle · r · Repeat · a · Activate device",
+  "help.volume": "+ / - · Volume · ? · Toggle help · Esc · Back / close"
 }

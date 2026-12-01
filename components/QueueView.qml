@@ -13,6 +13,12 @@ Column {
 
   signal cursorSelected(int index)
 
+  onCursorIndexChanged: {
+    if (cursorIndex >= 0 && cursorIndex < items.length) {
+      queueList.positionViewAtIndex(cursorIndex, ListView.Contain)
+    }
+  }
+
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family

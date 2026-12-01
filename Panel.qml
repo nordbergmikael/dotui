@@ -124,6 +124,8 @@ Panel {
         id: panelRoot
         property alias keyCatcher: catcher
         property alias browseView: browse
+        property bool _returnConsumed: false
+        property bool showHelp: false
         width: parent ? parent.width : Style.space(420)
         implicitHeight: bodyCol.implicitHeight
 
@@ -133,37 +135,53 @@ Panel {
           blocked: browse.inputFocused
 
           onCloseRequested: {
-            if (!browse.stepBack()) root.close()
+            if (panelRoot.showHelp) {
+              panelRoot.showHelp = false
+              return
+            }
+            if (browse.stepBack()) {
+              Qt.callLater(function() { catcher.forceActiveFocus() })
+              return
+            }
+            root.close()
           }
 
           onTabRequested: function(direction) {
-            if (root.isReady) browse.cycleTab(direction)
+            if (root.isReady && !panelRoot.showHelp) browse.cycleTab(direction)
           }
 
           onMoveRequested: function(dx, dy) {
-            if (!root.isReady) return
+            if (!root.isReady || panelRoot.showHelp) return
             if (dy !== 0) browse.moveCursor(dy)
+            else if (dx !== 0) browse.handleHorizontal(dx)
           }
 
           onReturnRequested: {
-            if (!root.isReady) return
-            browse.activateCursor()
+            panelRoot._returnConsumed = true
+            if (root.isReady && !panelRoot.showHelp) {
+              if (!browse.activateCursor() && root.svc) root.svc.playPause()
+            }
+            Qt.callLater(function() { panelRoot._returnConsumed = false })
           }
 
           onActivateRequested: {
-            if (!root.isReady || !root.svc) return
-            if (browse.cursorIndex < 0) root.svc.playPause()
+            if (panelRoot._returnConsumed) return
+            if (root.isReady && root.svc) root.svc.playPause()
           }
 
           onTextKey: function(ch, modifiers) {
-            if (!root.isReady || !root.svc) return
+            if (ch === "?") {
+              panelRoot.showHelp = !panelRoot.showHelp
+              return
+            }
+            if (!root.isReady || !root.svc || panelRoot.showHelp) return
             if (ch === "/") browse.focusSearch()
             else if (ch === "q") browse.queueCursorItem()
-            else if (ch === " ") root.svc.playPause()
             else if (ch === "n") root.svc.next()
             else if (ch === "p") root.svc.prev()
             else if (ch === "s") root.svc.toggleShuffle()
             else if (ch === "r") root.svc.cycleRepeat()
+            else if (ch === "a" && !root.svc.isActiveDevice) root.svc.activate()
             else if (ch === "+" || ch === "=") root.svc.adjustVolume(root.volumeStep)
             else if (ch === "-") root.svc.adjustVolume(-root.volumeStep)
           }
@@ -173,9 +191,43 @@ Panel {
             width: parent.width
             spacing: Style.space(12)
 
+            BorderSurface {
+              visible: panelRoot.showHelp
+              width: parent.width
+              implicitHeight: helpCol.implicitHeight + Style.space(16)
+              radius: Style.spacing.labelGap
+              color: Style.normalFillFor(root.foreground, Commons.Color.accent)
+              borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+
+              Column {
+                id: helpCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.margins: Style.space(8)
+                spacing: Style.space(4)
+
+                Components.PlainText {
+                  text: strings.t("help.title")
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: true
+                }
+                Components.PlainText { text: strings.t("help.playPause"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.navigate"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.select"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.tabs"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.search"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.skip"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.shuffleRepeat"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.volume"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+              }
+            }
+
             Components.SetupView {
               width: parent.width
-              visible: !root.isReady
+              visible: !root.isReady && !panelRoot.showHelp
               bar: root.bar
               service: root.svc
               strings: strings
@@ -183,14 +235,14 @@ Panel {
 
             Components.NowPlayingHero {
               width: parent.width
-              visible: root.isReady
+              visible: root.isReady && !panelRoot.showHelp
               bar: root.bar
               service: root.svc
               strings: strings
             }
 
             PanelSeparator {
-              visible: root.isReady
+              visible: root.isReady && !panelRoot.showHelp
               width: parent.width
               foreground: root.foreground
             }
@@ -198,7 +250,7 @@ Panel {
             Components.BrowseView {
               id: browse
               width: parent.width
-              visible: root.isReady
+              visible: root.isReady && !panelRoot.showHelp
               bar: root.bar
               service: root.svc
               strings: strings
