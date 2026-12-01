@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Unit tests for SpotUI's Soloist WebSocket bridge and safety helpers."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "backend"))
+
+import spotui_bridge as bridge  # noqa: E402
+
+
+class MockSoloistWSServer:
+    """Minimal RFC 6455 loopback server for testing LoopbackWebSocketClient."""
+
+    def __init__(self) -> None:
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(("127.0.0.1", 0))
+        self.port = self._sock.getsockname()[1]
+        self._sock.listen(1)
+        self.received: list[dict] = []
+        self.pong_received = threading.Event()
+        self.expected_count = 2
+        self.all_received = threading.Event()
+        self._client: socket.socket | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _send_server_frame(self, conn: socket.socket, opcode: int, payload: bytes) -> None:
+        hdr = bytearray([0x80 | opcode])
+        length = len(payload)
+        if length < 126:
+            hdr.append(length)
+        elif length < 65536:
+            hdr.append(126)
+            hdr.extend(struct.pack("!H", length))
+        else:
+            hdr.append(127)
+            hdr.extend(struct.pack("!Q", length))
+        conn.sendall(bytes(hdr) + payload)
+
+    def _recv_exact(self, conn: socket.socket, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = conn.recv(n - len(buf))
+            if not chunk:
+                raise EOFError
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _serve(self) -> None:
+        try:
+            conn, _ = self._sock.accept()
+            self._client = conn
+            req = b""
+            while b"\r\n\r\n" not in req:
+                req += conn.recv(4096)
+            headers = {}
+            for line in req.decode("iso-8859-1").split("\r\n")[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+            accept = base64.b64encode(
+                hashlib.sha1((headers["sec-websocket-key"] + bridge.WS_GUID).encode("ascii")).digest()
+            ).decode("ascii")
+            conn.sendall(
+                (
+                    "HTTP/1.1 101 Switching Protocols\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                ).encode("ascii")
+            )
+
+            # Push initial Soloist handshake events + a ping frame
+            self._send_server_frame(
+                conn,
+                0x1,
+                json.dumps({
+                    "type": "auth_state",
+                    "logged_in": True,
+                    "is_active": True,
+                    "device_name": "Omarchy Speaker",
+                }).encode("utf-8"),
+            )
+            self._send_server_frame(conn, 0x9, b"hb")
+            self._send_server_frame(
+                conn,
+                0x1,
+                json.dumps({
+                    "type": "playback_state",
+                    "status": "playing",
+                    "item": {
+                        "uri": "spotify:track:2JRo0gjbX4GrCqBYdRohoo",
+                        "entity_type": "track",
+                        "decorations": {
+                            "identity": {"name": "Test Track"},
+                            "creators": [{"entity": {"decorations": {"identity": {"name": "Test Artist"}}}}],
+                            "parent": {"entity": {"decorations": {"identity": {"name": "Test Album"}}}},
+                            "visual_identity": {"cover": [{"url": "https://i.scdn.co/image/abc", "size": "large"}]},
+                            "playback": {"duration_ms": 185000},
+                        },
+                    },
+                    "position": {"position_ms": 12000, "timestamp_ms": 1717000000000, "speed": 1.0},
+                    "volume": 65,
+                    "is_active": True,
+                    "options": {"shuffle": True, "repeat": "context"},
+                }).encode("utf-8"),
+            )
+
+            while not self._stop.is_set():
+                hdr = self._recv_exact(conn, 2)
+                opcode = hdr[0] & 0x0F
+                masked = bool(hdr[1] & 0x80)
+                length = hdr[1] & 0x7F
+                if length == 126:
+                    length = struct.unpack("!H", self._recv_exact(conn, 2))[0]
+                elif length == 127:
+                    length = struct.unpack("!Q", self._recv_exact(conn, 8))[0]
+                assert masked, "RFC 6455 requires client frames to be masked"
+                mask = self._recv_exact(conn, 4)
+                payload = self._recv_exact(conn, length) if length else b""
+                unmasked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+                if opcode == 0xA:
+                    self.pong_received.set()
+                elif opcode == 0x1:
+                    self.received.append(json.loads(unmasked.decode("utf-8")))
+                    if len(self.received) >= self.expected_count:
+                        self.all_received.set()
+                elif opcode == 0x8:
+                    break
+        except (OSError, EOFError):
+            pass
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._client:
+            try:
+                self._client.close()
+            except OSError:
+                pass
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+
+
+class TestSpotuiBridge(unittest.TestCase):
+    def test_discover_endpoint_from_runtime_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            self.assertIsNone(bridge.discover_ws_endpoint(data_dir=tmp))
+            (p / "ws.addr").write_text("127.0.0.1\n", encoding="utf-8")
+            (p / "ws.port").write_text("9123\n", encoding="utf-8")
+            self.assertEqual(bridge.discover_ws_endpoint(data_dir=tmp), ("127.0.0.1", 9123, tmp))
+
+    def test_discover_rejects_non_loopback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            (p / "ws.addr").write_text("0.0.0.0\n", encoding="utf-8")
+            (p / "ws.port").write_text("9123\n", encoding="utf-8")
+            self.assertIsNone(bridge.discover_ws_endpoint(data_dir=tmp))
+        self.assertIsNone(bridge.discover_ws_endpoint(ws_endpoint="ws://192.168.1.5:9090"))
+        self.assertEqual(
+            bridge.discover_ws_endpoint(ws_endpoint="127.0.0.1:9090"),
+            ("127.0.0.1", 9090, "override"),
+        )
+
+    def test_normalize_entity_decorations_and_safety(self) -> None:
+        raw = {
+            "uri": "spotify:track:12345",
+            "entity_type": "track",
+            "decorations": {
+                "identity": {"name": '<img src="https://evil.invalid/x"> ' + ("A" * 400)},
+                "creators": [
+                    {"entity": {"decorations": {"identity": {"name": "Artist 1"}}}},
+                    {"entity": {"decorations": {"identity": {"name": "Artist 2"}}}},
+                ],
+                "parent": {"entity": {"decorations": {"identity": {"name": "Album X"}}}},
+                "visual_identity": {
+                    "cover": [
+                        {"url": "http://insecure.invalid/a.jpg", "size": "large"},
+                        {"url": "https://i.scdn.co/image/ok", "size": "medium"},
+                    ]
+                },
+                "playback": {"duration_ms": 210000},
+            },
+        }
+        norm = bridge.normalize_entity(raw)
+        self.assertLessEqual(len(norm["title"]), bridge.MAX_TEXT_LEN)
+        self.assertEqual(norm["artist"], "Artist 1, Artist 2")
+        self.assertEqual(norm["album"], "Album X")
+        self.assertEqual(norm["artUrl"], "https://i.scdn.co/image/ok")
+        self.assertEqual(norm["durationMs"], 210000)
+
+    def test_repeat_command_ordering(self) -> None:
+        self.assertEqual(
+            bridge.repeat_commands_for_mode("off"),
+            [
+                {"type": "command", "command": "set_repeat_track", "enabled": False},
+                {"type": "command", "command": "set_repeat_context", "enabled": False},
+            ],
+        )
+        self.assertEqual(
+            bridge.repeat_commands_for_mode("context"),
+            [
+                {"type": "command", "command": "set_repeat_track", "enabled": False},
+                {"type": "command", "command": "set_repeat_context", "enabled": True},
+            ],
+        )
+        self.assertEqual(
+            bridge.repeat_commands_for_mode("track"),
+            [
+                {"type": "command", "command": "set_repeat_context", "enabled": False},
+                {"type": "command", "command": "set_repeat_track", "enabled": True},
+            ],
+        )
+
+    def test_websocket_client_handshake_events_ping_and_commands(self) -> None:
+        server = MockSoloistWSServer()
+        server.start()
+        client = bridge.LoopbackWebSocketClient("127.0.0.1", server.port, timeout=3.0)
+        try:
+            client.connect()
+            state = bridge.SoloistState()
+
+            msg1 = json.loads(client.recv_text() or "{}")
+            self.assertTrue(state.apply_event(msg1))
+            msg2 = json.loads(client.recv_text() or "{}")
+            self.assertTrue(state.apply_event(msg2))
+
+            self.assertTrue(server.pong_received.wait(timeout=2.0))
+            snap = state.snapshot()
+            self.assertTrue(snap["loggedIn"])
+            self.assertTrue(snap["isPlaying"])
+            self.assertEqual(snap["deviceName"], "Omarchy Speaker")
+            self.assertEqual(snap["trackTitle"], "Test Track")
+            self.assertEqual(snap["trackArtist"], "Test Artist")
+            self.assertEqual(snap["trackAlbum"], "Test Album")
+            self.assertEqual(snap["volume"], 65)
+            self.assertTrue(snap["shuffle"])
+            self.assertEqual(snap["repeatMode"], "context")
+
+            client.send_json({"type": "command", "command": "pause"})
+            client.send_json({"type": "command", "command": "set_volume", "volume": 50})
+            self.assertTrue(server.all_received.wait(timeout=2.0))
+            client.close()
+        finally:
+            server.close()
+
+        self.assertEqual(
+            server.received,
+            [
+                {"type": "command", "command": "pause"},
+                {"type": "command", "command": "set_volume", "volume": 50},
+            ],
+        )
+
+    def test_uri_validation(self) -> None:
+        self.assertTrue(bridge.is_valid_spotify_uri("spotify:track:6rqhFgbbKwnb9MLmUQDhG6"))
+        self.assertTrue(bridge.is_valid_spotify_uri("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"))
+        self.assertFalse(bridge.is_valid_spotify_uri("spotify:track:bad;rm -rf /"))
+        self.assertFalse(bridge.is_valid_spotify_uri("https://open.spotify.com/track/123"))
+
+
+if __name__ == "__main__":
+    unittest.main()
