@@ -1,0 +1,13 @@
+[Unit]
+Description=Spotify Soloist local playback daemon
+After=pipewire-pulse.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/soloist --device-name "%H" --ws 127.0.0.1:0
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
