@@ -21,5 +21,5 @@ Omarchy shell-plugin (`nordbergmikael.dotui`) för Spotify-uppspelning via lokal
 ## Etapp 3 — Omarchy-polish, tangentbordsnavigering & slutverifiering
 
 - [x] Komplettera full tangentbordsnavigering i alla vyer (`↑/↓/j/k`, `Tab` mellan flikar, `/` för sök, `Enter` spela, `q` lägg i kö, `Space` play/pause, `Esc` tillbaka/stäng)
-- [ ] Säkerhets- och regressionstester (markup-injektion i låt-/artist-/spellistenamn & tooltips, API-gränser, vertikal bar, språkbyte `en`/`sv` live)
+- [x] Säkerhets- och regressionstester (markup-injektion i låt-/artist-/spellistenamn & tooltips, API-gränser, vertikal bar, språkbyte `en`/`sv` live)
 - [ ] Uppdatera `README.md` med slutlig dokumentation, skärmdump/översikt och installationsguide för `omarchy plugin add`
