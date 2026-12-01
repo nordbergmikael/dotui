@@ -178,7 +178,8 @@ Column {
     if (!service || !item) return
     var kind = String(item.kind || "track")
     if (kind === "playlist") {
-      service.openPlaylist(item.id, item.title, item.uri, false)
+      var pTitle = item.isLiked ? (root.strings ? root.strings.t("browse.likedSongs") : "Liked Songs") : item.title
+      service.openPlaylist(item.id, pTitle, item.uri, false)
     } else if (kind === "artist") {
       service.openArtist(item.id, item.title, item.uri)
     } else if (kind === "album") {
@@ -375,6 +376,8 @@ Column {
 
         width: detailList.width
         bar: root.bar
+        showArt: true
+        artUrl: modelData && modelData.artUrl ? String(modelData.artUrl) : ""
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: modelData && modelData.artist ? String(modelData.artist) : ""
         durationMs: modelData && modelData.durationMs ? Number(modelData.durationMs) : 0
@@ -484,9 +487,11 @@ Column {
         bar: root.bar
         showArt: true
         artUrl: modelData && modelData.artUrl ? String(modelData.artUrl) : ""
-        fallbackIcon: "󰲸"
+        fallbackIcon: modelData && modelData.isLiked ? "󰋑" : "󰲸"
         actionIcon: "󰐊"
-        title: modelData && modelData.title ? String(modelData.title) : ""
+        title: modelData && modelData.isLiked
+          ? (root.strings ? root.strings.t("browse.likedSongs") : "Liked Songs")
+          : (modelData && modelData.title ? String(modelData.title) : "")
         subtitle: {
           if (!modelData) return ""
           var count = Number(modelData.itemCount) || 0
@@ -496,7 +501,7 @@ Column {
           return modelData.owner ? (modelData.owner + " · " + countStr) : countStr
         }
         hasCursor: root.activeTab === "playlists" && !root.inDetail && root.cursorIndex === index
-        showQueueButton: true
+        showQueueButton: !!(modelData && modelData.uri && String(modelData.uri) !== "")
         queueTooltip: root.strings ? root.strings.t("browse.playAll") : "Play"
 
         onRowHovered: function(h) { if (h) root.cursorIndex = index }

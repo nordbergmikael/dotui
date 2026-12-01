@@ -201,6 +201,18 @@ class SpotifyApiClient:
     ) -> None:
         self._auth = auth
         self._http_get = http_fn or _default_http_get
+        self._user_id: str | None = None
+
+    def _get_user_id(self) -> str:
+        if self._user_id is not None:
+            return self._user_id
+        try:
+            me = self._get("/me")
+            uid = _bound_text(me.get("id", ""), 80)
+            self._user_id = uid
+            return uid
+        except SpotifyApiError:
+            return ""
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         query = f"?{urlencode(params)}" if params else ""
@@ -248,6 +260,28 @@ class SpotifyApiClient:
         data = self._get("/me/playlists", {"limit": lim, "offset": off})
         raw_items = data.get("items") if isinstance(data.get("items"), list) else []
         items = [p for p in (normalize_playlist(x) for x in raw_items) if p is not None]
+        if off == 0:
+            liked_total = 0
+            try:
+                liked_meta = self._get("/me/tracks", {"limit": 1, "offset": 0})
+                liked_total = max(0, int(liked_meta.get("total") or 0))
+            except SpotifyApiError:
+                pass
+            uid = self._get_user_id()
+            items.insert(
+                0,
+                {
+                    "kind": "playlist",
+                    "id": "__liked__",
+                    "uri": f"spotify:user:{uid}:collection" if uid else "",
+                    "title": "Liked Songs",
+                    "owner": "",
+                    "subtitle": "",
+                    "artUrl": "",
+                    "itemCount": liked_total,
+                    "isLiked": True,
+                },
+            )
         total = max(len(items), int(data.get("total") or 0))
         return {
             "items": items,
@@ -257,6 +291,10 @@ class SpotifyApiClient:
         }
 
     def get_playlist_items(self, playlist_id: str, limit: int = 30, offset: int = 0) -> dict[str, Any]:
+        if str(playlist_id or "").strip() == "__liked__":
+            res = self.get_liked_tracks(limit=limit, offset=offset)
+            res["restricted"] = False
+            return res
         pid = _validate_id(playlist_id)
         lim = max(1, min(50, int(limit)))
         off = max(0, int(offset))

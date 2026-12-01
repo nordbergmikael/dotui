@@ -27,6 +27,10 @@ class FakeAuth:
 class TestSpotifyApi(unittest.TestCase):
     def test_playlists_2026_items_and_legacy_tracks_total(self) -> None:
         def fake_http(url: str, _tok: str):
+            if "/me/tracks" in url:
+                return 200, {}, json.dumps({"items": [], "total": 99, "next": None}).encode("utf-8")
+            if url.endswith("/me"):
+                return 200, {}, json.dumps({"id": "mikael"}).encode("utf-8")
             payload = {
                 "items": [
                     {
@@ -53,11 +57,25 @@ class TestSpotifyApi(unittest.TestCase):
 
         client = api.SpotifyApiClient(FakeAuth(), http_fn=fake_http)  # type: ignore[arg-type]
         res = client.get_playlists()
-        self.assertEqual(len(res["items"]), 2)
-        self.assertEqual(res["items"][0]["itemCount"], 42)
-        self.assertEqual(res["items"][0]["artUrl"], "https://i.scdn.co/image/pl1")
-        self.assertEqual(res["items"][1]["itemCount"], 12)
-        self.assertEqual(res["items"][1]["artUrl"], "")
+        self.assertEqual(len(res["items"]), 3)
+        self.assertTrue(res["items"][0]["isLiked"])
+        self.assertEqual(res["items"][0]["id"], "__liked__")
+        self.assertEqual(res["items"][0]["itemCount"], 99)
+        self.assertEqual(res["items"][0]["uri"], "spotify:user:mikael:collection")
+        self.assertEqual(res["items"][1]["itemCount"], 42)
+        self.assertEqual(res["items"][1]["artUrl"], "https://i.scdn.co/image/pl1")
+        self.assertEqual(res["items"][2]["itemCount"], 12)
+        self.assertEqual(res["items"][2]["artUrl"], "")
+
+        # Pagination (offset > 0) must not duplicate Liked Songs
+        page2 = client.get_playlists(offset=20)
+        self.assertEqual(len(page2["items"]), 2)
+        self.assertFalse(page2["items"][0].get("isLiked", False))
+
+        # Opening __liked__ routes to /me/tracks
+        liked_items = client.get_playlist_items("__liked__")
+        self.assertFalse(liked_items["restricted"])
+        self.assertEqual(liked_items["total"], 99)
 
     def test_playlist_items_2026_schema_and_403_restricted(self) -> None:
         def fake_http_ok(url: str, _tok: str):

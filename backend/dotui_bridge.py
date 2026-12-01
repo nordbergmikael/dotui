@@ -31,7 +31,9 @@ MAX_TEXT_LEN = 300
 MAX_URL_LEN = 1024
 MAX_QUEUE_ITEMS = 100
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
-SPOTIFY_URI_RE = re.compile(r"^spotify:(track|album|playlist|artist|episode|show):[A-Za-z0-9]+$")
+SPOTIFY_URI_RE = re.compile(
+    r"^spotify:((track|album|playlist|artist|episode|show):[A-Za-z0-9]+|user:[A-Za-z0-9._-]+:collection)$"
+)
 
 
 def bound_text(value: Any, max_len: int = MAX_TEXT_LEN) -> str:

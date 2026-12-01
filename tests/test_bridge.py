@@ -273,6 +273,8 @@ class TestDotuiBridge(unittest.TestCase):
     def test_uri_validation(self) -> None:
         self.assertTrue(bridge.is_valid_spotify_uri("spotify:track:6rqhFgbbKwnb9MLmUQDhG6"))
         self.assertTrue(bridge.is_valid_spotify_uri("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"))
+        self.assertTrue(bridge.is_valid_spotify_uri("spotify:user:nordbergmikael:collection"))
+        self.assertFalse(bridge.is_valid_spotify_uri("spotify:user:bad/id:collection"))
         self.assertFalse(bridge.is_valid_spotify_uri("spotify:track:bad;rm -rf /"))
         self.assertFalse(bridge.is_valid_spotify_uri("https://open.spotify.com/track/123"))
 
