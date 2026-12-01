@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Unit tests for SpotUI's read-only Spotify Web API client."""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "backend"))
+
+import spotify_api as api  # noqa: E402
+
+
+class FakeAuth:
+    def __init__(self) -> None:
+        self.calls: list[bool] = []
+
+    def get_access_token(self, force_refresh: bool = False) -> str:
+        self.calls.append(force_refresh)
+        return "tok_refreshed" if force_refresh else "tok_initial"
+
+
+class TestSpotifyApi(unittest.TestCase):
+    def test_playlists_2026_items_and_legacy_tracks_total(self) -> None:
+        def fake_http(url: str, _tok: str):
+            payload = {
+                "items": [
+                    {
+                        "id": "37i9dQZF1DXcBWIGoYBM5M",
+                        "uri": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+                        "name": "New 2026 Playlist",
+                        "owner": {"display_name": "Mikael"},
+                        "items": {"total": 42},
+                        "images": [{"url": "https://i.scdn.co/image/pl1"}],
+                    },
+                    {
+                        "id": "5ABHKGoOzxkaa28ttQV9sE",
+                        "uri": "spotify:playlist:5ABHKGoOzxkaa28ttQV9sE",
+                        "name": "Legacy Playlist",
+                        "owner": {"id": "spotify"},
+                        "tracks": {"total": 12},
+                        "images": [{"url": "http://insecure.invalid/bad"}],
+                    },
+                ],
+                "total": 2,
+                "next": None,
+            }
+            return 200, {}, json.dumps(payload).encode("utf-8")
+
+        client = api.SpotifyApiClient(FakeAuth(), http_fn=fake_http)  # type: ignore[arg-type]
+        res = client.get_playlists()
+        self.assertEqual(len(res["items"]), 2)
+        self.assertEqual(res["items"][0]["itemCount"], 42)
+        self.assertEqual(res["items"][0]["artUrl"], "https://i.scdn.co/image/pl1")
+        self.assertEqual(res["items"][1]["itemCount"], 12)
+        self.assertEqual(res["items"][1]["artUrl"], "")
+
+    def test_playlist_items_2026_schema_and_403_restricted(self) -> None:
+        def fake_http_ok(url: str, _tok: str):
+            self.assertIn("/playlists/37i9dQZF1DXcBWIGoYBM5M/items", url)
+            payload = {
+                "items": [
+                    {
+                        "item": {
+                            "id": "track1234567890",
+                            "uri": "spotify:track:track1234567890",
+                            "name": "Track 2026",
+                            "artists": [{"name": "Artist 1"}],
+                            "album": {"name": "Album 1", "images": []},
+                            "duration_ms": 180000,
+                        }
+                    },
+                    {
+                        "track": {
+                            "id": "track0987654321",
+                            "uri": "spotify:track:track0987654321",
+                            "name": "Track Legacy",
+                            "artists": [{"name": "Artist 2"}],
+                            "album": {"name": "Album 2", "images": []},
+                            "duration_ms": 200000,
+                        }
+                    },
+                ],
+                "total": 2,
+                "next": None,
+            }
+            return 200, {}, json.dumps(payload).encode("utf-8")
+
+        client = api.SpotifyApiClient(FakeAuth(), http_fn=fake_http_ok)  # type: ignore[arg-type]
+        res = client.get_playlist_items("37i9dQZF1DXcBWIGoYBM5M")
+        self.assertFalse(res["restricted"])
+        self.assertEqual([t["title"] for t in res["items"]], ["Track 2026", "Track Legacy"])
+
+        # 403 on non-owned playlist returns restricted: True instead of crashing
+        client_403 = api.SpotifyApiClient(FakeAuth(), http_fn=lambda _u, _t: (403, {}, b"{}"))  # type: ignore[arg-type]
+        res_403 = client_403.get_playlist_items("37i9dQZF1DXcBWIGoYBM5M")
+        self.assertTrue(res_403["restricted"])
+        self.assertEqual(res_403["items"], [])
+
+    def test_search_clamps_limit_to_10(self) -> None:
+        seen_urls: list[str] = []
+
+        def fake_http(url: str, _tok: str):
+            seen_urls.append(url)
+            payload = {
+                "tracks": {"items": [{"id": "t1234567890", "uri": "spotify:track:t1234567890", "name": "Hit", "artists": [{"name": "Band"}], "album": {"name": "LP"}, "duration_ms": 150000}], "next": "https://api.spotify.com/v1/search?offset=10"},
+                "artists": {"items": [{"id": "a1234567890", "uri": "spotify:artist:a1234567890", "name": "Band", "genres": ["rock"], "images": []}], "next": None},
+                "albums": {"items": [], "next": None},
+                "playlists": {"items": [], "next": None},
+            }
+            return 200, {}, json.dumps(payload).encode("utf-8")
+
+        client = api.SpotifyApiClient(FakeAuth(), http_fn=fake_http)  # type: ignore[arg-type]
+        res = client.search("Band", limit=50)
+        qs = parse_qs(urlparse(seen_urls[0]).query)
+        self.assertEqual(qs["limit"], ["10"])
+        self.assertEqual(len(res["tracks"]), 1)
+        self.assertTrue(res["hasMore"]["tracks"])
+        self.assertEqual(len(res["artists"]), 1)
+
+    def test_401_retries_once_with_refresh_and_429_reports_retry(self) -> None:
+        fake_auth = FakeAuth()
+        attempts = {"n": 0}
+
+        def fake_http(_url: str, tok: str):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                self.assertEqual(tok, "tok_initial")
+                return 401, {}, b"{}"
+            self.assertEqual(tok, "tok_refreshed")
+            return 200, {}, json.dumps({"items": [], "total": 0, "next": None}).encode("utf-8")
+
+        client = api.SpotifyApiClient(fake_auth, http_fn=fake_http)  # type: ignore[arg-type]
+        client.get_liked_tracks()
+        self.assertEqual(fake_auth.calls, [False, True])
+
+        client_429 = api.SpotifyApiClient(FakeAuth(), http_fn=lambda _u, _t: (429, {"retry-after": "7"}, b"{}"))  # type: ignore[arg-type]
+        with self.assertRaises(api.SpotifyApiError) as ctx:
+            client_429.get_liked_tracks()
+        self.assertIn("7s", str(ctx.exception))
+
+    def test_invalid_spotify_id_rejected(self) -> None:
+        client = api.SpotifyApiClient(FakeAuth(), http_fn=lambda _u, _t: (200, {}, b"{}"))  # type: ignore[arg-type]
+        with self.assertRaises(api.SpotifyApiError):
+            client.get_playlist_items("../evil/path")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,7 +14,7 @@ Omarchy shell-plugin (`nordbergmikael.spotui`) för Spotify-uppspelning via loka
 ## Etapp 2 — Spotify Web API & OAuth 2.0 PKCE
 
 - [x] Implementera Spotify OAuth 2.0 PKCE-flöde (loopback `127.0.0.1`) med säker token-lagring (`~/.local/state/spotui/tokens.json`, `chmod 600`) och config (`~/.config/spotui/config.json`)
-- [ ] Implementera Spotify Web API-klient i `spotui_bridge.py` (spellistor via `/items`, sök med `limit=10` + paginering, gillade låtar, senast spelade, album, följda artister, drill-down) med storleks-/timeout-gränser och tester
+- [x] Implementera Spotify Web API-klient i `spotui_bridge.py` (spellistor via `/items`, sök med `limit=10` + paginering, gillade låtar, senast spelade, album, följda artister, drill-down) med storleks-/timeout-gränser och tester
 - [ ] Koppla Web API-state och metoder i `Service.qml` samt Client ID/inloggningsvy i `SetupView.qml`
 - [ ] Bygg `BrowseView.qml` med 4 flikar (Spellistor, Sök, Bibliotek, Kö), debouncad sökning, drill-down till artister/album/spellistor samt Spela / Lägg i kö
 

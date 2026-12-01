@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from spotify_api import SpotifyApiClient, SpotifyApiError
 from spotify_auth import SpotifyAuthError, SpotifyAuthManager
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -602,6 +603,7 @@ class SpotuiBridge:
         self._auth = SpotifyAuthManager(
             on_status_change=lambda status: self.emit({"event": "web_auth", "data": status})
         )
+        self._api = SpotifyApiClient(self._auth)
 
     def _stdout_emit(self, payload: dict[str, Any]) -> None:
         line = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
@@ -765,6 +767,65 @@ class SpotuiBridge:
         if action == "web_logout":
             self._auth.logout()
             return
+
+        if action in (
+            "web_playlists",
+            "web_playlist_items",
+            "web_search",
+            "web_library",
+            "web_artist_detail",
+            "web_album_tracks",
+        ):
+            threading.Thread(target=self._run_web_api_action, args=(action, msg), daemon=True).start()
+            return
+
+    def _run_web_api_action(self, action: str, msg: dict[str, Any]) -> None:
+        req_id = msg.get("requestId", 0)
+        try:
+            if action == "web_playlists":
+                data = self._api.get_playlists(limit=20, offset=int(msg.get("offset") or 0))
+            elif action == "web_playlist_items":
+                data = self._api.get_playlist_items(
+                    str(msg.get("playlistId") or ""),
+                    limit=30,
+                    offset=int(msg.get("offset") or 0),
+                )
+            elif action == "web_search":
+                data = self._api.search(
+                    str(msg.get("query") or ""),
+                    types=str(msg.get("types") or "track,artist,album,playlist"),
+                    limit=int(msg.get("limit") or 10),
+                    offset=int(msg.get("offset") or 0),
+                )
+            elif action == "web_library":
+                lib_kind = str(msg.get("kind") or "liked").strip().lower()
+                if lib_kind == "recent":
+                    data = self._api.get_recently_played(limit=20)
+                elif lib_kind == "albums":
+                    data = self._api.get_saved_albums(limit=20, offset=int(msg.get("offset") or 0))
+                elif lib_kind == "artists":
+                    data = self._api.get_followed_artists(limit=20, after=str(msg.get("after") or ""))
+                else:
+                    data = self._api.get_liked_tracks(limit=30, offset=int(msg.get("offset") or 0))
+            elif action == "web_artist_detail":
+                data = self._api.get_artist_detail(str(msg.get("artistId") or ""))
+            elif action == "web_album_tracks":
+                data = self._api.get_album_tracks(
+                    str(msg.get("albumId") or ""),
+                    limit=50,
+                    offset=int(msg.get("offset") or 0),
+                )
+            else:
+                return
+            self.emit({"event": "web_result", "requestId": req_id, "kind": action, "data": data, "error": ""})
+        except (SpotifyApiError, ValueError) as exc:
+            self.emit({
+                "event": "web_result",
+                "requestId": req_id,
+                "kind": action,
+                "data": {},
+                "error": bound_text(str(exc), 200),
+            })
 
     def _force_reconnect(self) -> None:
         with self._ws_lock:
