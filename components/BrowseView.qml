@@ -411,6 +411,9 @@ Column {
         readonly property int combinedIdx: (root.service && root.service.detailItems ? root.service.detailItems.length : 0) + index
         width: artistAlbumsList.width
         bar: root.bar
+        showArt: true
+        artUrl: modelData && modelData.artUrl ? String(modelData.artUrl) : ""
+        fallbackIcon: "󰀥"
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: modelData && modelData.releaseDate ? String(modelData.releaseDate) : ""
         hasCursor: root.inDetail && root.cursorIndex === combinedIdx
@@ -479,6 +482,10 @@ Column {
 
         width: playlistsList.width
         bar: root.bar
+        showArt: true
+        artUrl: modelData && modelData.artUrl ? String(modelData.artUrl) : ""
+        fallbackIcon: "󰲸"
+        actionIcon: "󰐊"
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: {
           if (!modelData) return ""
@@ -596,6 +603,15 @@ Column {
         readonly property bool isTrack: !!(modelData && modelData.kind === "track")
         width: searchList.width
         bar: root.bar
+        showArt: true
+        artUrl: modelData && modelData.artUrl ? String(modelData.artUrl) : ""
+        fallbackIcon: {
+          var k = modelData ? String(modelData.kind || "") : ""
+          if (k === "playlist") return "󰲸"
+          if (k === "artist") return "󰠃"
+          if (k === "album") return "󰀥"
+          return "󰝚"
+        }
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: {
           if (!modelData) return ""
@@ -678,6 +694,14 @@ Column {
         readonly property bool isTrack: !!(modelData && modelData.kind === "track")
         width: libraryList.width
         bar: root.bar
+        showArt: true
+        artUrl: modelData && modelData.artUrl ? String(modelData.artUrl) : ""
+        fallbackIcon: {
+          var k = modelData ? String(modelData.kind || "") : ""
+          if (k === "artist") return "󰠃"
+          if (k === "album") return "󰀥"
+          return "󰝚"
+        }
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: isTrack ? (modelData.artist || "") : (modelData && modelData.subtitle ? String(modelData.subtitle) : "")
         durationMs: isTrack && modelData.durationMs ? Number(modelData.durationMs) : 0

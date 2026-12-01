@@ -81,6 +81,8 @@ Column {
 
       width: queueList.width
       bar: root.bar
+      showArt: true
+      artUrl: modelData && modelData.artUrl ? String(modelData.artUrl) : ""
       title: modelData && modelData.title ? String(modelData.title) : ""
       subtitle: modelData && modelData.artist ? String(modelData.artist) : ""
       durationMs: modelData && modelData.durationMs ? Number(modelData.durationMs) : 0

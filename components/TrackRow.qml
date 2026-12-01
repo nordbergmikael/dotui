@@ -11,6 +11,10 @@ BorderSurface {
   property string title: ""
   property string subtitle: ""
   property int durationMs: 0
+  property string artUrl: ""
+  property bool showArt: false
+  property string fallbackIcon: "󰝚"
+  property string actionIcon: "󰐕"
   property bool selected: false
   property bool hasCursor: false
   property bool showQueueButton: false
@@ -25,7 +29,7 @@ BorderSurface {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property bool hot: mouseArea.containsMouse || hasCursor
 
-  height: contentRow.implicitHeight + Style.space(10)
+  height: Math.max(contentRow.implicitHeight, showArt ? artBox.height : 0) + Style.space(10)
   radius: Style.spacing.labelGap
   color: selected
     ? Style.selectedFillFor(foreground, Commons.Color.accent)
@@ -43,8 +47,42 @@ BorderSurface {
     anchors.rightMargin: root.borderRight + Style.space(8)
     spacing: Style.space(8)
 
+    BorderSurface {
+      id: artBox
+      visible: root.showArt
+      width: Style.space(32)
+      height: Style.space(32)
+      radius: Style.spacing.labelGap
+      anchors.verticalCenter: parent.verticalCenter
+      color: Style.normalFillFor(root.foreground, Commons.Color.accent)
+      borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+
+      SizedImage {
+        anchors.fill: parent
+        anchors.margins: Style.space(1)
+        crop: true
+        url: root.artUrl
+        visible: url !== ""
+      }
+
+      PlainText {
+        anchors.centerIn: parent
+        visible: root.artUrl === ""
+        text: root.fallbackIcon
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+      }
+    }
+
     Column {
-      width: parent.width - durationLabel.implicitWidth - (queueBtn.visible ? queueBtn.implicitWidth + Style.space(8) : 0) - Style.space(8)
+      width: Math.max(
+        40,
+        parent.width
+          - (artBox.visible ? artBox.width + Style.space(8) : 0)
+          - (durationLabel.visible ? durationLabel.implicitWidth + Style.space(8) : 0)
+          - (queueBtn.visible ? queueBtn.implicitWidth + Style.space(8) : 0)
+      )
       spacing: Style.space(1)
       anchors.verticalCenter: parent.verticalCenter
 
@@ -83,7 +121,7 @@ BorderSurface {
       id: queueBtn
       visible: root.showQueueButton
       anchors.verticalCenter: parent.verticalCenter
-      iconText: "󰐕"
+      iconText: root.actionIcon
       tooltipText: root.queueTooltip
       foreground: root.foreground
       horizontalPadding: Style.space(4)
