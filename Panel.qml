@@ -1,7 +1,210 @@
 import QtQuick
+import Quickshell
 import qs.Ui
+import qs.Commons
+import qs.Commons as Commons
+import "components" as Components
+import "components/Sanitize.js" as Sanitize
 
 Panel {
   id: root
   moduleName: "nordbergmikael.spotui"
+  ipcTarget: "nordbergmikael.spotui"
+  manageIpc: false
+
+  readonly property var svc: bar && bar.shell ? bar.shell.serviceFor("nordbergmikael.spotui") : null
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color dim: Qt.darker(foreground, 1.45)
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  readonly property int volumeStep: Math.max(1, Math.min(20, Number(setting("volumeStep", 5)) || 5))
+
+  readonly property bool isConnected: !!(svc && svc.connectionState === "connected")
+  readonly property bool isLoggedIn: !!(svc && svc.loggedIn)
+  readonly property bool isPlaying: !!(svc && svc.isPlaying)
+  readonly property bool isReady: isConnected && isLoggedIn
+
+  property int queueCursor: -1
+
+  implicitWidth: barButton.implicitWidth
+  implicitHeight: barButton.implicitHeight
+
+  Commons.Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
+
+  function syncSettings() {
+    if (svc && typeof svc.configure === "function") {
+      svc.configure(root.settings || ({}))
+    }
+  }
+
+  onSvcChanged: syncSettings()
+  onSettingsChanged: syncSettings()
+
+  onOpenedChanged: {
+    if (svc && typeof svc.registerPanelOpen === "function") {
+      svc.registerPanelOpen(root.opened)
+    }
+    if (root.opened) {
+      queueCursor = -1
+      if (svc && isReady) svc.refreshQueue()
+      Qt.callLater(function() {
+        if (panel.loadedContent && panel.loadedContent.keyCatcher) {
+          panel.loadedContent.keyCatcher.forceActiveFocus()
+        }
+      })
+    }
+  }
+
+  readonly property string barTooltip: {
+    if (!svc || svc.connectionState === "disconnected") return Sanitize.plainText(strings.t("tooltip.disconnected"))
+    if (svc.connectionState === "connecting") return Sanitize.plainText(strings.t("tooltip.connecting"))
+    if (!svc.loggedIn) return Sanitize.plainText(strings.t("tooltip.awaitingConnect"))
+    if (svc.trackTitle !== "") {
+      var artist = svc.trackArtist !== "" ? svc.trackArtist : strings.t("player.unknownArtist")
+      return Sanitize.plainText(strings.t("tooltip.nowPlaying").arg(svc.trackTitle).arg(artist))
+    }
+    return Sanitize.plainText(strings.t("tooltip.ready"))
+  }
+
+  ShellIpc {
+    enabled: true
+    target: root.ipcTarget
+
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function show(): void { root.open() }
+    function hide(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    function playPause(): void { if (root.svc) root.svc.playPause() }
+    function next(): void { if (root.svc) root.svc.next() }
+    function prev(): void { if (root.svc) root.svc.prev() }
+  }
+
+  BarIconButton {
+    id: barButton
+    bar: root.bar
+    text: "󰓇"
+    active: root.isPlaying
+    activeColor: Commons.Color.accent
+    dimmed: !root.isReady
+    tooltipText: root.barTooltip
+
+    onPressed: function(button) {
+      if (button === Qt.LeftButton) {
+        root.toggle()
+      } else if (button === Qt.RightButton) {
+        if (root.svc && root.isReady) root.svc.playPause()
+      } else if (button === Qt.MiddleButton) {
+        if (root.svc && root.isReady) root.svc.next()
+      }
+    }
+
+    onWheelMoved: function(delta) {
+      if (!root.svc || !root.isReady) return
+      root.svc.adjustVolume((delta > 0 ? 1 : -1) * root.volumeStep)
+    }
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: barButton
+    bar: root.bar
+    owner: root
+    open: root.opened
+    popoutSwitching: root.popoutSwitching
+    popoutSwitchClosing: root.popoutSwitchClosing
+    contentWidth: panel.fittedContentWidth(Style.space(380))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(560))
+    focusTarget: panel.loadedContent ? panel.loadedContent.keyCatcher : null
+
+    content: Component {
+      Item {
+        id: panelRoot
+        property alias keyCatcher: catcher
+        width: parent ? parent.width : Style.space(380)
+        implicitHeight: bodyCol.implicitHeight
+
+        PanelKeyCatcher {
+          id: catcher
+          anchors.fill: parent
+
+          onCloseRequested: root.close()
+
+          onMoveRequested: function(dx, dy) {
+            if (!root.isReady || !root.svc) return
+            var count = root.svc.queueItems ? root.svc.queueItems.length : 0
+            if (dy !== 0 && count > 0) {
+              if (root.queueCursor < 0) root.queueCursor = 0
+              else root.queueCursor = Math.max(0, Math.min(count - 1, root.queueCursor + dy))
+            }
+          }
+
+          onReturnRequested: {
+            if (!root.isReady || !root.svc) return
+            var items = root.svc.queueItems || []
+            if (root.queueCursor >= 0 && root.queueCursor < items.length) {
+              var item = items[root.queueCursor]
+              if (item && item.uri) root.svc.play(item.uri)
+            }
+          }
+
+          onActivateRequested: {
+            if (!root.isReady || !root.svc) return
+            if (root.queueCursor < 0) root.svc.playPause()
+          }
+
+          onTextKey: function(ch, modifiers) {
+            if (!root.isReady || !root.svc) return
+            if (ch === " ") root.svc.playPause()
+            else if (ch === "n") root.svc.next()
+            else if (ch === "p") root.svc.prev()
+            else if (ch === "s") root.svc.toggleShuffle()
+            else if (ch === "r") root.svc.cycleRepeat()
+            else if (ch === "+" || ch === "=") root.svc.adjustVolume(root.volumeStep)
+            else if (ch === "-") root.svc.adjustVolume(-root.volumeStep)
+          }
+
+          Column {
+            id: bodyCol
+            width: parent.width
+            spacing: Style.space(12)
+
+            Components.SetupView {
+              width: parent.width
+              visible: !root.isReady
+              bar: root.bar
+              service: root.svc
+              strings: strings
+            }
+
+            Components.NowPlayingHero {
+              width: parent.width
+              visible: root.isReady
+              bar: root.bar
+              service: root.svc
+              strings: strings
+            }
+
+            PanelSeparator {
+              visible: root.isReady
+              width: parent.width
+              foreground: root.foreground
+            }
+
+            Components.QueueView {
+              width: parent.width
+              visible: root.isReady
+              bar: root.bar
+              service: root.svc
+              strings: strings
+              cursorIndex: root.queueCursor
+              onCursorSelected: function(idx) { root.queueCursor = idx }
+            }
+          }
+        }
+      }
+    }
+  }
 }
