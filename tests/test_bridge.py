@@ -276,6 +276,55 @@ class TestSpotuiBridge(unittest.TestCase):
         self.assertFalse(bridge.is_valid_spotify_uri("spotify:track:bad;rm -rf /"))
         self.assertFalse(bridge.is_valid_spotify_uri("https://open.spotify.com/track/123"))
 
+    def test_play_pause_and_resume_use_soloist_play_command(self) -> None:
+        sent: list[dict] = []
+        b = bridge.SpotuiBridge(emit=lambda _ev: None)
+        b._send_soloist = lambda cmd: (sent.append(cmd) or True)  # type: ignore[method-assign]
+
+        b._state.status = "paused"
+        b.handle_action({"action": "play_pause"})
+        b.handle_action({"action": "resume"})
+        b._state.status = "playing"
+        b.handle_action({"action": "play_pause"})
+        b.handle_action({"action": "get_queue"})
+
+        self.assertEqual(
+            sent,
+            [
+                {"type": "command", "command": "play"},
+                {"type": "command", "command": "play"},
+                {"type": "command", "command": "pause"},
+                {"type": "command", "command": "get_queue", "limit": 20},
+            ],
+        )
+
+    def test_queue_changed_parses_upcoming_key(self) -> None:
+        state = bridge.SoloistState()
+        changed = state.apply_event({
+            "type": "queue_changed",
+            "previous": [{"source": "context", "item": {"uri": "spotify:track:prev1", "decorations": {"identity": {"name": "Prev"}}}}],
+            "upcoming": [
+                {
+                    "source": "context",
+                    "item": {
+                        "uri": "spotify:track:next1",
+                        "entity_type": "track",
+                        "decorations": {
+                            "identity": {"name": "Up Next 1"},
+                            "creators": [{"entity": {"decorations": {"identity": {"name": "Artist A"}}}}],
+                            "playback": {"duration_ms": 200000},
+                        },
+                    },
+                }
+            ],
+        })
+        self.assertTrue(changed)
+        snap = state.snapshot()
+        self.assertEqual(len(snap["queueItems"]), 1)
+        self.assertEqual(snap["queueItems"][0]["title"], "Up Next 1")
+        self.assertEqual(snap["queueItems"][0]["artist"], "Artist A")
+        self.assertEqual(snap["queueItems"][0]["uri"], "spotify:track:next1")
+
 
 if __name__ == "__main__":
     unittest.main()

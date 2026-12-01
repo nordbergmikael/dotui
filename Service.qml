@@ -163,6 +163,7 @@ QtObject {
       isActiveDevice = !!d.isActiveDevice
       deviceName = String(d.deviceName || "")
       playbackStatus = String(d.playbackStatus || "idle")
+      if (playbackStatus === "playing") lastError = ""
       trackUri = String(d.trackUri || "")
       trackTitle = String(d.trackTitle || "")
       trackArtist = String(d.trackArtist || "")

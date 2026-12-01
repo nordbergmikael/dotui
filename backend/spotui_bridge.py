@@ -381,7 +381,12 @@ class SoloistState:
             return True
 
         if ev_type in ("queue_changed", "queue"):
-            items = msg.get("items") if "items" in msg else msg.get("queue")
+            if "upcoming" in msg:
+                items = msg.get("upcoming")
+            elif "items" in msg:
+                items = msg.get("items")
+            else:
+                items = msg.get("queue")
             self._apply_queue(items)
             return True
 
@@ -647,11 +652,11 @@ class SpotuiBridge:
             return
 
         if action == "resume":
-            self._send_soloist({"type": "command", "command": "resume"})
+            self._send_soloist({"type": "command", "command": "play"})
             return
 
         if action == "play_pause":
-            cmd = "pause" if self._state.status == "playing" else "resume"
+            cmd = "pause" if self._state.status == "playing" else "play"
             self._send_soloist({"type": "command", "command": cmd})
             return
 
@@ -723,7 +728,11 @@ class SpotuiBridge:
             return
 
         if action == "get_queue":
-            self._send_soloist({"type": "command", "command": "get_queue"})
+            try:
+                limit = max(1, min(MAX_QUEUE_ITEMS, int(msg.get("limit", 20))))
+            except (TypeError, ValueError):
+                limit = 20
+            self._send_soloist({"type": "command", "command": "get_queue", "limit": limit})
             return
 
     def _force_reconnect(self) -> None:
@@ -800,14 +809,23 @@ class SpotuiBridge:
                         continue
                     if not isinstance(parsed, dict):
                         continue
+                    if parsed.get("type") == "error":
+                        self.emit({
+                            "event": "command_error",
+                            "message": bound_text(parsed.get("message") or "Soloist error", 200),
+                        })
+                        continue
                     if parsed.get("type") == "command_result" and parsed.get("ok") is False:
                         self.emit({
                             "event": "command_error",
                             "message": bound_text(parsed.get("error") or "Command failed", 200),
                         })
                         continue
+                    was_logged_in = self._state.logged_in
                     if self._state.apply_event(parsed):
                         self.emit({"event": "state", "data": self._state.snapshot()})
+                        if not was_logged_in and self._state.logged_in:
+                            self._send_soloist({"type": "command", "command": "get_queue", "limit": 20})
             except (OSError, WebSocketError) as exc:
                 reason = bound_text(str(exc), 160)
             else:
