@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell.Io
 
 // Shared single-instance service mounted by omarchy-shell across all monitors.
-// Supervises backend/spotui_bridge.py over NDJSON stdin/stdout and exposes
+// Supervises backend/dotui_bridge.py over NDJSON stdin/stdout and exposes
 // reactive Soloist playback, auth, queue, and Spotify Web API browse state.
 QtObject {
   id: root
@@ -105,7 +105,7 @@ QtObject {
   property int _latestDetailReq: 0
   property var _pendingAppend: ({})
 
-  readonly property string bridgePath: String(Qt.resolvedUrl("backend/spotui_bridge.py")).replace(/^file:\/\//, "")
+  readonly property string bridgePath: String(Qt.resolvedUrl("backend/dotui_bridge.py")).replace(/^file:\/\//, "")
 
   function nextReqId() {
     _reqSeq += 1
@@ -524,7 +524,7 @@ QtObject {
     stderr: SplitParser {
       onRead: function(line) {
         var msg = String(line || "").trim()
-        if (msg) console.warn("spotui_bridge:", msg)
+        if (msg) console.warn("dotui_bridge:", msg)
       }
     }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for SpotUI's read-only Spotify Web API client."""
+"""Unit tests for DotUI's read-only Spotify Web API client."""
 
 from __future__ import annotations
 

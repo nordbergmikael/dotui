@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency Python 3 bridge between SpotUI QML and local Spotify Soloist WebSocket.
+"""Zero-dependency Python 3 bridge between DotUI QML and local Spotify Soloist WebSocket.
 
 Speaks NDJSON over stdin/stdout with Service.qml while maintaining a persistent
 RFC 6455 WebSocket connection to a local Soloist instance on loopback.
@@ -587,7 +587,7 @@ class LoopbackWebSocketClient:
                 pass
 
 
-class SpotuiBridge:
+class DotuiBridge:
     """Supervises the Soloist WebSocket connection and NDJSON stdin/stdout protocol."""
 
     def __init__(self, emit: Callable[[dict[str, Any]], None] | None = None) -> None:
@@ -961,7 +961,7 @@ class SpotuiBridge:
 
 
 def main() -> int:
-    bridge = SpotuiBridge()
+    bridge = DotuiBridge()
     bridge.run()
     return 0
 

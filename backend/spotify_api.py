@@ -172,7 +172,7 @@ def _default_http_get(url: str, access_token: str) -> tuple[int, dict[str, str],
         headers={
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
-            "User-Agent": "SpotUI/0.1",
+            "User-Agent": "DotUI/0.1",
         },
         method="GET",
     )

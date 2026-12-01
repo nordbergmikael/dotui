@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "nordbergmikael.spotui",
-  "name": "SpotUI",
+  "id": "nordbergmikael.dotui",
+  "name": "DotUI",
   "version": "0.1.0",
   "author": "nordbergmikael",
   "license": "MIT",
@@ -15,11 +15,11 @@
     "barWidget": "Panel.qml"
   },
   "barWidget": {
-    "displayName": "SpotUI",
+    "displayName": "DotUI",
     "description": "Spotify control via local Soloist WebSocket",
     "category": "Media",
     "aliases": [
-      "spotui",
+      "dotui",
       "spotify",
       "soloist"
     ],
@@ -52,7 +52,7 @@
         "type": "string",
         "label": "Spotify Web API Client ID",
         "defaultValue": "",
-        "description": "Optional. Overrides the Client ID saved in ~/.config/spotui/config.json."
+        "description": "Optional. Overrides the Client ID saved in ~/.config/dotui/config.json."
       },
       {
         "key": "redirectPort",

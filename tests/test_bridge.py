@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for SpotUI's Soloist WebSocket bridge and safety helpers."""
+"""Unit tests for DotUI's Soloist WebSocket bridge and safety helpers."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 
-import spotui_bridge as bridge  # noqa: E402
+import dotui_bridge as bridge  # noqa: E402
 
 
 class MockSoloistWSServer:
@@ -159,7 +159,7 @@ class MockSoloistWSServer:
             pass
 
 
-class TestSpotuiBridge(unittest.TestCase):
+class TestDotuiBridge(unittest.TestCase):
     def test_discover_endpoint_from_runtime_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
@@ -278,7 +278,7 @@ class TestSpotuiBridge(unittest.TestCase):
 
     def test_play_pause_and_resume_use_soloist_play_command(self) -> None:
         sent: list[dict] = []
-        b = bridge.SpotuiBridge(emit=lambda _ev: None)
+        b = bridge.DotuiBridge(emit=lambda _ev: None)
         b._send_soloist = lambda cmd: (sent.append(cmd) or True)  # type: ignore[method-assign]
 
         b._state.status = "paused"

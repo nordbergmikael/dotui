@@ -1,4 +1,4 @@
-# SpotUI (`nordbergmikael.spotui`)
+# DotUI (`nordbergmikael.dotui`)
 
 Native **Omarchy shell** plugin for Spotify playback control via local [Spotify Soloist](https://developer.spotify.com/documentation/soloist/reference) WebSocket (with Spotify Web API browsing/search in Stage 2).
 
@@ -26,21 +26,21 @@ Native **Omarchy shell** plugin for Spotify playback control via local [Spotify 
 ### From Git (recommended)
 
 ```bash
-omarchy plugin add https://github.com/nordbergmikael/spotui.git --enable
+omarchy plugin add https://github.com/nordbergmikael/dotui.git --enable
 ```
 
 ### Local development install
 
 ```bash
 ./scripts/install-dev.sh
-omarchy plugin enable nordbergmikael.spotui --section right
+omarchy plugin enable nordbergmikael.dotui --section right
 ```
 
 ## Bar Interactions
 
 | Action | Behavior |
 |---|---|
-| Left click | Open / close SpotUI panel |
+| Left click | Open / close DotUI panel |
 | Right click | Play / pause |
 | Middle click | Next track |
 | Scroll wheel | Adjust Soloist volume (`±volumeStep`) |
@@ -60,26 +60,26 @@ omarchy plugin enable nordbergmikael.spotui --section right
 
 ## IPC & Hyprland Keybindings
 
-SpotUI exposes `ShellIpc` on `nordbergmikael.spotui`:
+DotUI exposes `ShellIpc` on `nordbergmikael.dotui`:
 
 ```bash
-omarchy-shell nordbergmikael.spotui toggle
-omarchy-shell nordbergmikael.spotui playPause
-omarchy-shell nordbergmikael.spotui next
-omarchy-shell nordbergmikael.spotui prev
+omarchy-shell nordbergmikael.dotui toggle
+omarchy-shell nordbergmikael.dotui playPause
+omarchy-shell nordbergmikael.dotui next
+omarchy-shell nordbergmikael.dotui prev
 ```
 
 Example binding for `~/.config/hypr/bindings.lua`:
 
 ```lua
-o.bind("SUPER SHIFT, M", "exec, omarchy-shell nordbergmikael.spotui toggle")
+o.bind("SUPER SHIFT, M", "exec, omarchy-shell nordbergmikael.dotui toggle")
 ```
 
 ## Configuration (`~/.config/omarchy/shell.json`)
 
 ```json
 {
-  "id": "nordbergmikael.spotui",
+  "id": "nordbergmikael.dotui",
   "soloistDataDir": "",
   "wsEndpoint": "",
   "volumeStep": 5

@@ -2,7 +2,7 @@
 """Spotify OAuth 2.0 Authorization Code with PKCE over loopback 127.0.0.1.
 
 Zero external dependencies (Python 3 stdlib only).
-Tokens are persisted strictly in ~/.local/state/spotui/tokens.json (0600),
+Tokens are persisted strictly in ~/.local/state/dotui/tokens.json (0600),
 never in shell.json and never emitted to QML.
 """
 
@@ -47,13 +47,13 @@ class SpotifyAuthError(Exception):
 def config_file_path() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
     base = Path(xdg) if xdg else (Path.home() / ".config")
-    return base / "spotui" / "config.json"
+    return base / "dotui" / "config.json"
 
 
 def tokens_file_path() -> Path:
     xdg = os.environ.get("XDG_STATE_HOME", "").strip()
     base = Path(xdg) if xdg else (Path.home() / ".local" / "state")
-    return base / "spotui" / "tokens.json"
+    return base / "dotui" / "tokens.json"
 
 
 def generate_code_verifier(length: int = 64) -> str:
@@ -74,7 +74,7 @@ def _atomic_write_json(path: Path, data: dict[str, Any], file_mode: int, dir_mod
             os.chmod(path.parent, 0o700)
         except OSError:
             pass
-    fd, tmp_name = tempfile.mkstemp(prefix=".spotui-", suffix=".tmp", dir=str(path.parent))
+    fd, tmp_name = tempfile.mkstemp(prefix=".dotui-", suffix=".tmp", dir=str(path.parent))
     try:
         os.chmod(tmp_name, file_mode)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -101,7 +101,7 @@ def _default_token_http(url: str, form_data: dict[str, str]) -> tuple[int, dict[
         headers={
             "Content-Type": "application/x-www-form-urlencoded",
             "Accept": "application/json",
-            "User-Agent": "SpotUI/0.1",
+            "User-Agent": "DotUI/0.1",
         },
         method="POST",
     )
@@ -315,19 +315,19 @@ class SpotifyAuthManager:
                 got_error = (qs.get("error") or [""])[0]
 
                 if not got_state or got_state != manager._pending_state:
-                    self._reply_html(400, "SpotUI", "Invalid OAuth state. Please try signing in again.")
+                    self._reply_html(400, "DotUI", "Invalid OAuth state. Please try signing in again.")
                     return
 
                 if got_error:
                     with manager._lock:
                         manager._error = f"Spotify denied authorization: {got_error}"
-                    self._reply_html(400, "SpotUI", "Authorization was cancelled. You can close this tab.")
+                    self._reply_html(400, "DotUI", "Authorization was cancelled. You can close this tab.")
                     manager._shutdown_server()
                     manager._emit_status()
                     return
 
                 if not got_code:
-                    self._reply_html(400, "SpotUI", "Missing authorization code.")
+                    self._reply_html(400, "DotUI", "Missing authorization code.")
                     return
 
                 try:
@@ -335,12 +335,12 @@ class SpotifyAuthManager:
                 except SpotifyAuthError as exc:
                     with manager._lock:
                         manager._error = str(exc)
-                    self._reply_html(500, "SpotUI", "Sign-in failed. Return to SpotUI for details.")
+                    self._reply_html(500, "DotUI", "Sign-in failed. Return to DotUI for details.")
                     manager._shutdown_server()
                     manager._emit_status()
                     return
 
-                self._reply_html(200, "SpotUI connected", "Spotify is now connected to SpotUI. You can close this tab.")
+                self._reply_html(200, "DotUI connected", "Spotify is now connected to DotUI. You can close this tab.")
                 manager._shutdown_server()
                 manager._emit_status()
 
