@@ -4,7 +4,7 @@ Omarchy shell-plugin (`nordbergmikael.spotui`) för Spotify-uppspelning via loka
 
 ## Etapp 1 — Soloist WebSocket, bar-widget, Nu spelas & Kö
 
-- [ ] Skapa plugin-skelett, `manifest.json`, i18n (`en`/`sv`) och säker text-hantering (`PlainText` + `Sanitize`)
+- [x] Skapa plugin-skelett, `manifest.json`, i18n (`en`/`sv`) och säker text-hantering (`PlainText` + `Sanitize`)
 - [ ] Bygg noll-beroende Python 3 Soloist WebSocket-brygga (`backend/spotui_bridge.py`) med auto-discovery och enhetstester
 - [ ] Bygg delad `Service.qml` för brygg-processen, live state och mjuk positionsinterpolering
 - [ ] Bygg kompakt bar-widget, `KeyboardPanel` och `ShellIpc` (`Panel.qml`)

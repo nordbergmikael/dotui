@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "nordbergmikael.spotui",
+  "name": "SpotUI",
+  "version": "0.1.0",
+  "author": "nordbergmikael",
+  "license": "MIT",
+  "description": "Spotify playback and library control powered by local Spotify Soloist WebSocket and Spotify Web API.",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "SpotUI",
+    "description": "Spotify control via local Soloist WebSocket",
+    "category": "Media",
+    "aliases": [
+      "spotui",
+      "spotify",
+      "soloist"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "soloistDataDir": "",
+      "wsEndpoint": "",
+      "clientId": "",
+      "redirectPort": 8888,
+      "volumeStep": 5
+    },
+    "schema": [
+      {
+        "key": "soloistDataDir",
+        "type": "path",
+        "label": "Soloist data directory",
+        "defaultValue": "",
+        "description": "Optional. Defaults to ~/.local/share/soloist (reads ws.addr and ws.port)."
+      },
+      {
+        "key": "wsEndpoint",
+        "type": "string",
+        "label": "Soloist WebSocket endpoint",
+        "defaultValue": "",
+        "description": "Optional loopback address override, e.g. 127.0.0.1:9090."
+      },
+      {
+        "key": "clientId",
+        "type": "string",
+        "label": "Spotify Web API Client ID",
+        "defaultValue": "",
+        "description": "Optional. Overrides the Client ID saved in ~/.config/spotui/config.json."
+      },
+      {
+        "key": "redirectPort",
+        "type": "integer",
+        "label": "OAuth loopback port",
+        "min": 1024,
+        "max": 65535,
+        "step": 1,
+        "defaultValue": 8888,
+        "description": "Local 127.0.0.1 callback port for Spotify PKCE sign-in."
+      },
+      {
+        "key": "volumeStep",
+        "type": "integer",
+        "label": "Scroll volume step",
+        "min": 1,
+        "max": 20,
+        "step": 1,
+        "defaultValue": 5,
+        "description": "Volume percentage change per mouse wheel step on the bar icon."
+      }
+    ]
+  }
+}
