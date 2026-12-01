@@ -3,7 +3,7 @@ import Quickshell.Io
 
 // Shared single-instance service mounted by omarchy-shell across all monitors.
 // Supervises backend/spotui_bridge.py over NDJSON stdin/stdout and exposes
-// reactive Soloist playback, auth, and queue state to Panel.qml.
+// reactive Soloist playback, auth, queue, and Spotify Web API browse state.
 QtObject {
   id: root
 
@@ -15,7 +15,7 @@ QtObject {
   property string connectionReason: ""
   property string endpoint: ""
 
-  // Auth & device state
+  // Soloist auth & device state
   property bool loggedIn: false
   property bool isActiveDevice: false
   property string deviceName: ""
@@ -46,15 +46,71 @@ QtObject {
   property var queueItems: []
   property string lastError: ""
 
+  // Spotify Web API auth state
+  property bool webHasClientId: false
+  property string webClientId: ""
+  property int webRedirectPort: 8888
+  property string webRedirectUri: "http://127.0.0.1:8888/callback"
+  property bool webAuthenticated: false
+  property bool webAuthorizing: false
+  property string webAuthError: ""
+  property string webError: ""
+
+  // Web API browse data
+  property var playlists: []
+  property bool playlistsLoading: false
+  property bool playlistsHasMore: false
+  property int playlistsNextOffset: 0
+
+  property string searchQuery: ""
+  property string searchTypeFilter: "all"
+  property var searchTracks: []
+  property var searchArtists: []
+  property var searchAlbums: []
+  property var searchPlaylists: []
+  property bool searchHasMore: false
+  property int searchNextOffset: 0
+  property bool searchLoading: false
+
+  property string libraryKind: "liked"
+  property var libraryItems: []
+  property bool libraryLoading: false
+  property bool libraryHasMore: false
+  property int libraryNextOffset: 0
+  property string libraryNextAfter: ""
+
+  // Drill-down detail view (playlist / artist / album)
+  property string detailKind: ""
+  property string detailId: ""
+  property string detailTitle: ""
+  property string detailUri: ""
+  property var detailItems: []
+  property var detailAlbums: []
+  property bool detailRestricted: false
+  property bool detailHasMore: false
+  property int detailNextOffset: 0
+  property bool detailLoading: false
+
   // Active settings forwarded to bridge
   property string soloistDataDir: ""
   property string wsEndpoint: ""
+  property string configClientId: ""
+  property int configRedirectPort: 8888
 
-  // Only run local 500ms timeline interpolation while at least one panel is open
-  // and playback is actively running.
   property int openPanelCount: 0
+  property int _reqSeq: 0
+  property int _latestPlaylistsReq: 0
+  property int _latestSearchReq: 0
+  property int _latestLibraryReq: 0
+  property int _latestDetailReq: 0
+  property var _pendingAppend: ({})
 
   readonly property string bridgePath: String(Qt.resolvedUrl("backend/spotui_bridge.py")).replace(/^file:\/\//, "")
+
+  function nextReqId() {
+    _reqSeq += 1
+    return _reqSeq
+  }
 
   function registerPanelOpen(isOpen) {
     openPanelCount = Math.max(0, openPanelCount + (isOpen ? 1 : -1))
@@ -65,14 +121,29 @@ QtObject {
     if (!settings) return
     var nextDir = String(settings.soloistDataDir || "").trim()
     var nextEp = String(settings.wsEndpoint || "").trim()
-    if (nextDir === soloistDataDir && nextEp === wsEndpoint) return
-    soloistDataDir = nextDir
-    wsEndpoint = nextEp
-    sendCommand({
-      action: "configure",
-      soloistDataDir: soloistDataDir,
-      wsEndpoint: wsEndpoint
-    })
+    var nextCid = String(settings.clientId || "").trim()
+    var nextPort = Number(settings.redirectPort) || 8888
+    if (nextPort < 1024 || nextPort > 65535) nextPort = 8888
+
+    if (nextDir !== soloistDataDir || nextEp !== wsEndpoint) {
+      soloistDataDir = nextDir
+      wsEndpoint = nextEp
+      sendCommand({
+        action: "configure",
+        soloistDataDir: soloistDataDir,
+        wsEndpoint: wsEndpoint
+      })
+    }
+
+    if (nextCid !== configClientId || nextPort !== configRedirectPort) {
+      configClientId = nextCid
+      configRedirectPort = nextPort
+      sendCommand({
+        action: "web_configure",
+        clientId: configClientId,
+        redirectPort: configRedirectPort
+      })
+    }
   }
 
   function sendCommand(payload) {
@@ -85,6 +156,7 @@ QtObject {
     }
   }
 
+  // Soloist WebSocket playback controls
   function play(uri) {
     if (uri && String(uri).trim() !== "") sendCommand({ action: "play", uri: String(uri).trim() })
     else sendCommand({ action: "play" })
@@ -119,8 +191,183 @@ QtObject {
   }
   function activate() { sendCommand({ action: "activate" }) }
   function deactivate() { sendCommand({ action: "deactivate" }) }
-  function refreshQueue() { sendCommand({ action: "get_queue" }) }
+  function refreshQueue() { sendCommand({ action: "get_queue", limit: 20 }) }
   function reconnect() { sendCommand({ action: "reconnect" }) }
+
+  // Spotify Web API auth controls
+  function saveClientId(id) { sendCommand({ action: "web_set_client_id", clientId: String(id || "").trim() }) }
+  function startWebLogin() { sendCommand({ action: "web_login" }) }
+  function cancelWebLogin() { sendCommand({ action: "web_cancel_login" }) }
+  function logoutWeb() {
+    sendCommand({ action: "web_logout" })
+    playlists = []
+    searchTracks = []
+    searchArtists = []
+    searchAlbums = []
+    searchPlaylists = []
+    libraryItems = []
+    closeDetail()
+  }
+
+  // Spotify Web API browse calls
+  function fetchPlaylists(append) {
+    if (!webAuthenticated) return
+    var reqId = nextReqId()
+    _latestPlaylistsReq = reqId
+    _pendingAppend[reqId] = !!append
+    playlistsLoading = true
+    webError = ""
+    sendCommand({
+      action: "web_playlists",
+      requestId: reqId,
+      offset: append ? playlistsNextOffset : 0
+    })
+  }
+
+  function openPlaylist(id, title, uri, append) {
+    if (!webAuthenticated) return
+    var reqId = nextReqId()
+    _latestDetailReq = reqId
+    _pendingAppend[reqId] = !!append
+    detailKind = "playlist"
+    detailId = String(id || "")
+    detailTitle = String(title || "")
+    detailUri = String(uri || "")
+    if (!append) {
+      detailItems = []
+      detailAlbums = []
+      detailRestricted = false
+      detailHasMore = false
+      detailNextOffset = 0
+    }
+    detailLoading = true
+    webError = ""
+    sendCommand({
+      action: "web_playlist_items",
+      requestId: reqId,
+      playlistId: detailId,
+      offset: append ? detailNextOffset : 0
+    })
+  }
+
+  function openArtist(id, title, uri) {
+    if (!webAuthenticated) return
+    var reqId = nextReqId()
+    _latestDetailReq = reqId
+    _pendingAppend[reqId] = false
+    detailKind = "artist"
+    detailId = String(id || "")
+    detailTitle = String(title || "")
+    detailUri = String(uri || "")
+    detailItems = []
+    detailAlbums = []
+    detailRestricted = false
+    detailHasMore = false
+    detailNextOffset = 0
+    detailLoading = true
+    webError = ""
+    sendCommand({
+      action: "web_artist_detail",
+      requestId: reqId,
+      artistId: detailId
+    })
+  }
+
+  function openAlbum(id, title, uri, append) {
+    if (!webAuthenticated) return
+    var reqId = nextReqId()
+    _latestDetailReq = reqId
+    _pendingAppend[reqId] = !!append
+    detailKind = "album"
+    detailId = String(id || "")
+    detailTitle = String(title || "")
+    detailUri = String(uri || "")
+    if (!append) {
+      detailItems = []
+      detailAlbums = []
+      detailRestricted = false
+      detailHasMore = false
+      detailNextOffset = 0
+    }
+    detailLoading = true
+    webError = ""
+    sendCommand({
+      action: "web_album_tracks",
+      requestId: reqId,
+      albumId: detailId,
+      offset: append ? detailNextOffset : 0
+    })
+  }
+
+  function closeDetail() {
+    detailKind = ""
+    detailId = ""
+    detailTitle = ""
+    detailUri = ""
+    detailItems = []
+    detailAlbums = []
+    detailRestricted = false
+    detailHasMore = false
+    detailNextOffset = 0
+    detailLoading = false
+  }
+
+  function searchSpotify(query, typeFilter, append) {
+    if (!webAuthenticated) return
+    var q = String(query || "").trim()
+    var tf = String(typeFilter || "all")
+    searchQuery = q
+    searchTypeFilter = tf
+    if (!q) {
+      searchTracks = []
+      searchArtists = []
+      searchAlbums = []
+      searchPlaylists = []
+      searchHasMore = false
+      searchNextOffset = 0
+      searchLoading = false
+      return
+    }
+    var reqId = nextReqId()
+    _latestSearchReq = reqId
+    _pendingAppend[reqId] = !!append
+    searchLoading = true
+    webError = ""
+    var typesParam = tf === "all" ? "track,artist,album,playlist" : tf
+    sendCommand({
+      action: "web_search",
+      requestId: reqId,
+      query: q,
+      types: typesParam,
+      limit: 10,
+      offset: append ? searchNextOffset : 0
+    })
+  }
+
+  function fetchLibrary(kind, append) {
+    if (!webAuthenticated) return
+    var k = String(kind || libraryKind || "liked")
+    var changed = k !== libraryKind
+    libraryKind = k
+    if (changed || !append) {
+      libraryItems = []
+      libraryHasMore = false
+      libraryNextOffset = 0
+      libraryNextAfter = ""
+    }
+    var reqId = nextReqId()
+    _latestLibraryReq = reqId
+    _pendingAppend[reqId] = !!append && !changed
+    libraryLoading = true
+    webError = ""
+    sendCommand({
+      action: "web_library",
+      requestId: reqId,
+      kind: k,
+      offset: append && !changed ? libraryNextOffset : 0,
+      after: append && !changed ? libraryNextAfter : ""
+    })
+  }
 
   function updateInterpolatedPosition() {
     if (!isPlaying || baseTimestampMs <= 0) {
@@ -131,6 +378,70 @@ QtObject {
     var nextPos = Math.round(basePositionMs + elapsed)
     if (durationMs > 0) nextPos = Math.min(durationMs, nextPos)
     positionMs = nextPos
+  }
+
+  function handleWebResult(msg) {
+    var reqId = Number(msg.requestId) || 0
+    var kind = String(msg.kind || "")
+    var err = String(msg.error || "")
+    var data = msg.data && typeof msg.data === "object" ? msg.data : ({})
+    var append = !!_pendingAppend[reqId]
+    delete _pendingAppend[reqId]
+
+    if (kind === "web_playlists" && reqId === _latestPlaylistsReq) {
+      playlistsLoading = false
+      if (err) { webError = err; return }
+      var pItems = Array.isArray(data.items) ? data.items : []
+      playlists = append ? playlists.concat(pItems) : pItems
+      playlistsHasMore = !!data.hasMore
+      playlistsNextOffset = Number(data.nextOffset) || playlists.length
+      return
+    }
+
+    if (kind === "web_search" && reqId === _latestSearchReq) {
+      searchLoading = false
+      if (err) { webError = err; return }
+      var tr = Array.isArray(data.tracks) ? data.tracks : []
+      var ar = Array.isArray(data.artists) ? data.artists : []
+      var al = Array.isArray(data.albums) ? data.albums : []
+      var pl = Array.isArray(data.playlists) ? data.playlists : []
+      searchTracks = append ? searchTracks.concat(tr) : tr
+      searchArtists = append ? searchArtists.concat(ar) : ar
+      searchAlbums = append ? searchAlbums.concat(al) : al
+      searchPlaylists = append ? searchPlaylists.concat(pl) : pl
+      var hm = data.hasMore || ({})
+      searchHasMore = !!(hm.tracks || hm.artists || hm.albums || hm.playlists)
+      searchNextOffset = Number(data.nextOffset) || 10
+      return
+    }
+
+    if (kind === "web_library" && reqId === _latestLibraryReq) {
+      libraryLoading = false
+      if (err) { webError = err; return }
+      var lItems = Array.isArray(data.items) ? data.items : []
+      libraryItems = append ? libraryItems.concat(lItems) : lItems
+      libraryHasMore = !!data.hasMore
+      libraryNextOffset = Number(data.nextOffset) || libraryItems.length
+      libraryNextAfter = String(data.nextAfter || "")
+      return
+    }
+
+    if ((kind === "web_playlist_items" || kind === "web_artist_detail" || kind === "web_album_tracks") && reqId === _latestDetailReq) {
+      detailLoading = false
+      if (err) { webError = err; return }
+      if (kind === "web_artist_detail") {
+        detailItems = Array.isArray(data.tracks) ? data.tracks : []
+        detailAlbums = Array.isArray(data.albums) ? data.albums : []
+        detailRestricted = false
+        detailHasMore = false
+      } else {
+        var dItems = Array.isArray(data.items) ? data.items : []
+        detailItems = append ? detailItems.concat(dItems) : dItems
+        detailRestricted = !!data.restricted
+        detailHasMore = !!data.hasMore
+        detailNextOffset = Number(data.nextOffset) || detailItems.length
+      }
+    }
   }
 
   function handleBridgeLine(line) {
@@ -154,6 +465,23 @@ QtObject {
 
     if (msg.event === "command_error") {
       lastError = String(msg.message || "")
+      return
+    }
+
+    if (msg.event === "web_auth" && msg.data && typeof msg.data === "object") {
+      var a = msg.data
+      webHasClientId = !!a.hasClientId
+      webClientId = String(a.clientId || "")
+      webRedirectPort = Number(a.redirectPort) || 8888
+      webRedirectUri = String(a.redirectUri || "http://127.0.0.1:8888/callback")
+      webAuthenticated = !!a.authenticated
+      webAuthorizing = !!a.authorizing
+      webAuthError = String(a.error || "")
+      return
+    }
+
+    if (msg.event === "web_result") {
+      handleWebResult(msg)
       return
     }
 
@@ -208,6 +536,11 @@ QtObject {
           wsEndpoint: root.wsEndpoint
         })
       }
+      root.sendCommand({
+        action: "web_configure",
+        clientId: root.configClientId,
+        redirectPort: root.configRedirectPort
+      })
     }
 
     onExited: function(exitCode) {
