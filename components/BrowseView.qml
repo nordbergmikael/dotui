@@ -24,6 +24,20 @@ Column {
 
   readonly property var tabOrder: ["playlists", "search", "library", "queue"]
 
+  function isCurrentTrack(item) {
+    if (!service || !item || !item.uri) return false
+    var cur = String(service.trackUri || "")
+    return cur !== "" && String(item.uri) === cur
+  }
+
+  function isCurrentContext(item) {
+    if (!service || !item) return false
+    var ctx = String(service.contextUri || "")
+    if (ctx === "") return false
+    if (item.isLiked) return ctx.indexOf(":collection") !== -1
+    return !!(item.uri && String(item.uri) === ctx)
+  }
+
   spacing: Style.space(8)
 
   function focusSearch() {
@@ -381,6 +395,8 @@ Column {
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: modelData && modelData.artist ? String(modelData.artist) : ""
         durationMs: modelData && modelData.durationMs ? Number(modelData.durationMs) : 0
+        playing: root.isCurrentTrack(modelData)
+        playbackActive: !!(root.service && root.service.isPlaying)
         hasCursor: root.inDetail && root.cursorIndex === index
         showQueueButton: true
         queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"
@@ -419,6 +435,8 @@ Column {
         fallbackIcon: "󰀥"
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: modelData && modelData.releaseDate ? String(modelData.releaseDate) : ""
+        playing: root.isCurrentContext(modelData)
+        playbackActive: !!(root.service && root.service.isPlaying)
         hasCursor: root.inDetail && root.cursorIndex === combinedIdx
         onRowHovered: function(h) { if (h) root.cursorIndex = combinedIdx }
         onActivated: if (root.service && modelData) root.service.openAlbum(modelData.id, modelData.title, modelData.uri, false)
@@ -501,6 +519,8 @@ Column {
           return modelData.owner ? (modelData.owner + " · " + countStr) : countStr
         }
         hasCursor: root.activeTab === "playlists" && !root.inDetail && root.cursorIndex === index
+        playing: root.isCurrentContext(modelData)
+        playbackActive: !!(root.service && root.service.isPlaying)
         showQueueButton: !!(modelData && modelData.uri && String(modelData.uri) !== "")
         queueTooltip: root.strings ? root.strings.t("browse.playAll") : "Play"
 
@@ -625,6 +645,8 @@ Column {
           return modelData.subtitle ? (tag + " · " + modelData.subtitle) : tag
         }
         durationMs: isTrack && modelData.durationMs ? Number(modelData.durationMs) : 0
+        playing: isTrack ? root.isCurrentTrack(modelData) : root.isCurrentContext(modelData)
+        playbackActive: !!(root.service && root.service.isPlaying)
         hasCursor: root.activeTab === "search" && !root.inDetail && root.cursorIndex === index
         showQueueButton: isTrack
         queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"
@@ -710,6 +732,8 @@ Column {
         title: modelData && modelData.title ? String(modelData.title) : ""
         subtitle: isTrack ? (modelData.artist || "") : (modelData && modelData.subtitle ? String(modelData.subtitle) : "")
         durationMs: isTrack && modelData.durationMs ? Number(modelData.durationMs) : 0
+        playing: isTrack ? root.isCurrentTrack(modelData) : root.isCurrentContext(modelData)
+        playbackActive: !!(root.service && root.service.isPlaying)
         hasCursor: root.activeTab === "library" && !root.inDetail && root.cursorIndex === index
         showQueueButton: isTrack
         queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"

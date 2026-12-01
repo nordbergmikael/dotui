@@ -16,6 +16,8 @@ BorderSurface {
   property string fallbackIcon: "󰝚"
   property string actionIcon: "󰐕"
   property bool selected: false
+  property bool playing: false
+  property bool playbackActive: false
   property bool hasCursor: false
   property bool showQueueButton: false
   property string queueTooltip: ""
@@ -31,12 +33,22 @@ BorderSurface {
 
   height: Math.max(contentRow.implicitHeight, showArt ? artBox.height : 0) + Style.space(10)
   radius: Style.spacing.labelGap
-  color: selected
+  color: (selected || playing)
     ? Style.selectedFillFor(foreground, Commons.Color.accent)
     : (hot ? Style.hoverFillFor(foreground, Commons.Color.accent) : "transparent")
   borderSpec: selected
     ? Border.controlSpec("normal", foreground, Commons.Color.accent)
     : Border.none()
+
+  Rectangle {
+    visible: root.playing
+    x: root.borderLeft + Style.space(2)
+    y: Style.space(5)
+    width: Math.max(2, Style.space(2))
+    height: Math.max(8, parent.height - Style.space(10))
+    radius: 1
+    color: Commons.Color.accent
+  }
 
   Row {
     id: contentRow
@@ -80,6 +92,7 @@ BorderSurface {
         40,
         parent.width
           - (artBox.visible ? artBox.width + Style.space(8) : 0)
+          - (playingGlyph.visible ? playingGlyph.implicitWidth + Style.space(8) : 0)
           - (durationLabel.visible ? durationLabel.implicitWidth + Style.space(8) : 0)
           - (queueBtn.visible ? queueBtn.implicitWidth + Style.space(8) : 0)
       )
@@ -89,10 +102,10 @@ BorderSurface {
       PlainText {
         width: parent.width
         text: root.title
-        color: root.foreground
+        color: root.playing ? Commons.Color.accent : root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
-        font.bold: root.selected
+        font.bold: root.selected || root.playing
         elide: Text.ElideRight
       }
 
@@ -105,6 +118,16 @@ BorderSurface {
         elide: Text.ElideRight
         visible: text !== ""
       }
+    }
+
+    PlainText {
+      id: playingGlyph
+      anchors.verticalCenter: parent.verticalCenter
+      visible: root.playing
+      text: root.playbackActive ? "󰕾" : "󰏤"
+      color: Commons.Color.accent
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
     }
 
     PlainText {
