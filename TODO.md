@@ -8,7 +8,7 @@ Omarchy shell-plugin (`nordbergmikael.spotui`) för Spotify-uppspelning via loka
 - [x] Bygg noll-beroende Python 3 Soloist WebSocket-brygga (`backend/spotui_bridge.py`) med auto-discovery och enhetstester
 - [x] Bygg delad `Service.qml` för brygg-processen, live state och mjuk positionsinterpolering
 - [x] Bygg kompakt bar-widget, `KeyboardPanel` och `ShellIpc` (`Panel.qml`)
-- [ ] Bygg panelvyer för Nu spelas, Kö och Soloist-status/setup (`NowPlayingHero`, `TrackRow`, `QueueView`, `SetupView`)
+- [x] Bygg panelvyer för Nu spelas, Kö och Soloist-status/setup (`NowPlayingHero`, `TrackRow`, `QueueView`, `SetupView`)
 - [ ] Lägg till systemd-mall, `install-dev`-skript, `README.md` och kör full Etapp 1-verifiering
 
 ## Etapp 2 — Spotify Web API & OAuth 2.0 PKCE
