@@ -47,6 +47,8 @@ Native **Omarchy shell** plugin for Spotify playback control and library browsin
 omarchy plugin add https://github.com/nordbergmikael/dotui.git --enable
 ```
 
+On first playback, DotUI automatically compiles its lightweight C PipeWire visualizer into `~/.cache/dotui/dotui-meter` (and recompiles automatically after plugin updates). If `gcc` or `libpipewire-0.3` headers are not installed, it falls back seamlessly to Python/`pw-cat`.
+
 ### Local development install
 
 ```bash

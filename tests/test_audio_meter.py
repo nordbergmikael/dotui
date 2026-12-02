@@ -152,6 +152,47 @@ class TestAudioMeter(unittest.TestCase):
         pm._enabled = False
         pm._proc = None
 
+    def test_auto_compile_native_meter_to_cache_and_reuse(self) -> None:
+        import shutil
+        import tempfile
+
+        if not (shutil.which("gcc") or shutil.which("cc")) or not shutil.which("pkg-config"):
+            self.skipTest("C compiler or pkg-config not available")
+        pw_check = subprocess.run(["pkg-config", "--exists", "libpipewire-0.3"], check=False)
+        if pw_check.returncode != 0:
+            self.skipTest("libpipewire-0.3 dev headers not available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src_copy = tmp_path / "src" / "dotui_meter.c"
+            src_copy.parent.mkdir(parents=True, exist_ok=True)
+            src_copy.write_text((ROOT / "backend" / "dotui_meter.c").read_text(encoding="utf-8"), encoding="utf-8")
+            cache_dir = tmp_path / "cache"
+
+            # Not built yet
+            self.assertIsNone(meter.find_ready_native_binary(source_path=src_copy, cache_dir=cache_dir))
+
+            # Auto-compiles into cache_dir
+            built = meter.ensure_native_meter_binary(source_path=src_copy, cache_dir=cache_dir)
+            self.assertIsNotNone(built)
+            assert built is not None
+            self.assertEqual(built, cache_dir / "dotui-meter")
+            self.assertTrue((cache_dir / "dotui-meter.sha256").is_file())
+
+            # Fast path reuses cached binary
+            self.assertEqual(meter.find_ready_native_binary(source_path=src_copy, cache_dir=cache_dir), built)
+
+            # Compiled binary executes cleanly
+            pcm = _make_stereo_sine(100.0, n_frames=2048, amp_l=0.6, amp_r=0.6)
+            proc = subprocess.run([str(built), "--fps", "25", "--stdin-test"], input=pcm, capture_output=True, check=True)
+            self.assertGreaterEqual(len(proc.stdout.decode("utf-8").splitlines()), 1)
+
+            # Updating source invalidates cache and triggers rebuild
+            src_copy.write_text(src_copy.read_text(encoding="utf-8") + "\n/* updated */\n", encoding="utf-8")
+            self.assertIsNone(meter.find_ready_native_binary(source_path=src_copy, cache_dir=cache_dir))
+            rebuilt = meter.ensure_native_meter_binary(source_path=src_copy, cache_dir=cache_dir)
+            self.assertEqual(rebuilt, built)
+
 
 if __name__ == "__main__":
     unittest.main()

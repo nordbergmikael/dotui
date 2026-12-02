@@ -8,12 +8,15 @@ the process. Falls back to `pw-cat` + numpy/stdlib FFT if `dotui-meter` is absen
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import shlex
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -271,6 +274,117 @@ class AudioAnalyzer:
         return self._snapshot()
 
 
+def cached_meter_dir() -> Path:
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".cache")
+    return base / "dotui"
+
+
+def find_ready_native_binary(
+    source_path: Path | None = None,
+    cache_dir: Path | None = None,
+) -> Path | None:
+    src = source_path or Path(__file__).resolve().with_name("dotui_meter.c")
+    local_bin = src.with_name("dotui-meter")
+    if local_bin.is_file() and os.access(local_bin, os.X_OK):
+        try:
+            if not src.is_file() or local_bin.stat().st_mtime >= src.stat().st_mtime:
+                return local_bin
+        except OSError:
+            return local_bin
+
+    if not src.is_file():
+        return None
+    try:
+        src_hash = hashlib.sha256(src.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+    cdir = cache_dir or cached_meter_dir()
+    cached_bin = cdir / "dotui-meter"
+    hash_file = cdir / "dotui-meter.sha256"
+    if cached_bin.is_file() and os.access(cached_bin, os.X_OK) and hash_file.is_file():
+        try:
+            if hash_file.read_text(encoding="utf-8").strip() == src_hash:
+                return cached_bin
+        except OSError:
+            pass
+    return None
+
+
+def ensure_native_meter_binary(
+    source_path: Path | None = None,
+    cache_dir: Path | None = None,
+) -> Path | None:
+    ready = find_ready_native_binary(source_path=source_path, cache_dir=cache_dir)
+    if ready is not None:
+        return ready
+
+    src = source_path or Path(__file__).resolve().with_name("dotui_meter.c")
+    if not src.is_file():
+        return None
+
+    compiler = shutil.which("gcc") or shutil.which("cc")
+    pkg_config = shutil.which("pkg-config")
+    if not compiler or not pkg_config:
+        return None
+
+    try:
+        src_hash = hashlib.sha256(src.read_bytes()).hexdigest()
+        flags_proc = subprocess.run(
+            [pkg_config, "--cflags", "--libs", "libpipewire-0.3"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        if flags_proc.returncode != 0:
+            return None
+        pw_flags = shlex.split(flags_proc.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+    cdir = cache_dir or cached_meter_dir()
+    cached_bin = cdir / "dotui-meter"
+    hash_file = cdir / "dotui-meter.sha256"
+    tmp_path: str | None = None
+    try:
+        cdir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".dotui-meter-", dir=str(cdir))
+        os.close(fd)
+        comp = subprocess.run(
+            [compiler, "-O2", "-Wall", "-Wextra", str(src), *pw_flags, "-lm", "-o", tmp_path],
+            capture_output=True,
+            timeout=20.0,
+            check=False,
+        )
+        if comp.returncode != 0:
+            return None
+        os.chmod(tmp_path, 0o755)
+        os.replace(tmp_path, cached_bin)
+        tmp_path = None
+
+        hfd, htmp = tempfile.mkstemp(prefix=".dotui-meter-hash-", dir=str(cdir))
+        try:
+            with os.fdopen(hfd, "w", encoding="utf-8") as fh:
+                fh.write(src_hash + "\n")
+            os.replace(htmp, hash_file)
+        except Exception:
+            try:
+                os.unlink(htmp)
+            except OSError:
+                pass
+        return cached_bin
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
 class PipeWireAudioMeter:
     """Supervises native dotui-meter (or pw-cat fallback) ONLY when enabled."""
 
@@ -290,6 +404,7 @@ class PipeWireAudioMeter:
         self._wake = threading.Event()
         self._proc: subprocess.Popen[Any] | None = None
         self._proc_is_native: bool = False
+        self._auto_build_attempted: bool = False
         self._analyzer = AudioAnalyzer()
         self._thread: threading.Thread | None = None
 
@@ -325,12 +440,14 @@ class PipeWireAudioMeter:
         if was_enabled and not enabled:
             self._emit_meter(self._analyzer.reset())
 
-    @staticmethod
-    def _native_binary() -> Path | None:
-        candidate = Path(__file__).resolve().with_name("dotui-meter")
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate
-        return None
+    def _resolve_native_binary(self) -> Path | None:
+        ready = find_ready_native_binary()
+        if ready is not None:
+            return ready
+        if self._auto_build_attempted:
+            return None
+        self._auto_build_attempted = True
+        return ensure_native_meter_binary()
 
     def _terminate_proc_locked(self) -> None:
         proc = self._proc
@@ -428,7 +545,7 @@ class PipeWireAudioMeter:
                 self._wake.wait(1.0)
                 continue
 
-            native_bin = self._native_binary()
+            native_bin = self._resolve_native_binary()
             if native_bin is not None:
                 self._run_native_once(native_bin, high_rate)
                 if not self._stop.is_set():
