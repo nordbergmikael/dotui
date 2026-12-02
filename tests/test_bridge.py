@@ -344,6 +344,37 @@ class TestDotuiBridge(unittest.TestCase):
         self.assertFalse(snap2["shuffle"])
         self.assertEqual(snap2["repeatMode"], "off")
 
+    def test_parse_soloist_version_and_expiry_thresholds(self) -> None:
+        line = "soloist 1.4.0.29 build 1796104864 (20261201) (gcedbef4d51) (linux/x86_64)"
+        # 1 day after build -> 89 days left, not expiring soon
+        info_ok = bridge.parse_soloist_version(line, now_ts=1796104864 + 86400)
+        self.assertIsNotNone(info_ok)
+        assert info_ok is not None
+        self.assertEqual(info_ok["version"], "1.4.0.29")
+        self.assertEqual(info_ok["daysRemaining"], 89)
+        self.assertFalse(info_ok["expiringSoon"])
+        self.assertFalse(info_ok["expired"])
+
+        # 80 days after build -> 10 days left, expiringSoon=True
+        info_soon = bridge.parse_soloist_version(line, now_ts=1796104864 + 80 * 86400)
+        assert info_soon is not None
+        self.assertEqual(info_soon["daysRemaining"], 10)
+        self.assertTrue(info_soon["expiringSoon"])
+        self.assertFalse(info_soon["expired"])
+
+        # 91 days after build -> expired=True
+        info_exp = bridge.parse_soloist_version(line, now_ts=1796104864 + 91 * 86400)
+        assert info_exp is not None
+        self.assertEqual(info_exp["daysRemaining"], 0)
+        self.assertFalse(info_exp["expiringSoon"])
+        self.assertTrue(info_exp["expired"])
+
+        # Fallback to (YYYYMMDD) when build timestamp is absent
+        info_fb = bridge.parse_soloist_version("soloist 1.5.0 (20261201)", now_ts=1796104864 + 86400)
+        assert info_fb is not None
+        self.assertEqual(info_fb["version"], "1.5.0")
+        self.assertEqual(info_fb["buildDate"], "2026-12-01")
+
 
 if __name__ == "__main__":
     unittest.main()

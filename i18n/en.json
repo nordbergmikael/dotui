@@ -1,6 +1,7 @@
 {
   "app.name": "DotUI",
   "tooltip.disconnected": "DotUI · Soloist disconnected",
+  "tooltip.soloistExpired": "DotUI · Soloist build expired — update required",
   "tooltip.connecting": "DotUI · Connecting to Soloist...",
   "tooltip.awaitingConnect": "DotUI · Waiting for Spotify Connect",
   "tooltip.ready": "DotUI · Ready",
@@ -39,6 +40,10 @@
   "setup.disconnectedBody": "Start Spotify Soloist locally with the WebSocket API enabled so DotUI can connect automatically.",
   "setup.commandLabel": "Run locally",
   "setup.retry": "Retry connection",
+  "setup.expiredTitle": "Soloist build expired",
+  "setup.expiredMeta": "90-DAY BUILD LIMIT REACHED",
+  "setup.expiredBody": "Your installed Spotify Soloist build expired on %1. Download a newer build from Spotify and restart Soloist.",
+  "setup.openDownloads": "Open downloads ↗",
   "setup.awaitingTitle": "Pair via Spotify Connect",
   "setup.awaitingMeta": "SOLOIST ONLINE · NOT LOGGED IN",
   "setup.awaitingBody": "Open Spotify on your phone or another device and select \"%1\" under Connect devices to authenticate.",
@@ -125,5 +130,14 @@
   "settings.signedOut": "Not signed in",
   "settings.signOutShort": "Sign out",
   "settings.reauthorize": "Re-authorize",
-  "settings.reauthHint": "Re-authorize once to enable saving tracks with the heart button."
+  "settings.reauthHint": "Re-authorize once to enable saving tracks with the heart button.",
+  "settings.soloistDaysLine": "v%1 · %2 days left (%3)",
+  "settings.soloistExpiredLine": "v%1 · Expired (%2)",
+  "settings.soloistDownloads": "Update ↗",
+  "soloist.expiringBanner": {
+    "one": "Soloist expires in %1 day — download a newer build.",
+    "other": "Soloist expires in %1 days — download a newer build."
+  },
+  "soloist.expiredBanner": "Soloist build has expired — download a newer build.",
+  "soloist.updateButton": "Update ↗"
 }

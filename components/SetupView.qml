@@ -14,6 +14,7 @@ Column {
   readonly property color dim: Qt.darker(foreground, 1.4)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property bool connected: !!(service && service.connectionState === "connected")
+  readonly property bool isExpired: !connected && !!(service && service.soloistExpired)
   readonly property string deviceLabel: service && service.deviceName
     ? service.deviceName
     : (strings ? strings.t("setup.defaultDevice") : "Soloist")
@@ -26,15 +27,19 @@ Column {
     fontFamily: root.fontFamily
     title: root.connected
       ? (root.strings ? root.strings.t("setup.awaitingTitle") : "Pair via Spotify Connect")
-      : (root.strings ? root.strings.t("setup.disconnectedTitle") : "Soloist not running")
+      : (root.isExpired
+        ? (root.strings ? root.strings.t("setup.expiredTitle") : "Soloist build expired")
+        : (root.strings ? root.strings.t("setup.disconnectedTitle") : "Soloist not running"))
     meta: root.connected
       ? (root.strings ? root.strings.t("setup.awaitingMeta") : "SOLOIST ONLINE")
-      : (root.strings ? root.strings.t("setup.disconnectedMeta") : "LOCAL WEBSOCKET OFFLINE")
+      : (root.isExpired
+        ? (root.strings ? root.strings.t("setup.expiredMeta") : "90-DAY BUILD LIMIT REACHED")
+        : (root.strings ? root.strings.t("setup.disconnectedMeta") : "LOCAL WEBSOCKET OFFLINE"))
 
     iconComponent: Component {
       PlainText {
         text: "󰓇"
-        color: root.connected ? Commons.Color.accent : root.dim
+        color: root.connected ? Commons.Color.accent : (root.isExpired ? (root.bar ? root.bar.urgent : Commons.Color.urgent) : root.dim)
         font.family: root.fontFamily
         font.pixelSize: Style.font.display
       }
@@ -49,11 +54,13 @@ Column {
     font.pixelSize: Style.font.bodySmall
     text: root.connected
       ? (root.strings ? root.strings.t("setup.awaitingBody").arg(root.deviceLabel) : "")
-      : (root.strings ? root.strings.t("setup.disconnectedBody") : "")
+      : (root.isExpired
+        ? (root.strings && root.service ? root.strings.t("setup.expiredBody").arg(root.service.soloistExpiresDate) : "")
+        : (root.strings ? root.strings.t("setup.disconnectedBody") : ""))
   }
 
   BorderSurface {
-    visible: !root.connected
+    visible: !root.connected && !root.isExpired
     width: parent.width
     implicitHeight: cmdCol.implicitHeight + Style.space(16)
     radius: Style.spacing.labelGap
@@ -97,13 +104,26 @@ Column {
     elide: Text.ElideRight
   }
 
-  Button {
+  Row {
     anchors.right: parent.right
-    text: root.strings ? root.strings.t("setup.retry") : "Retry connection"
-    iconText: "󰑐"
-    bordered: true
-    foreground: root.foreground
-    fontFamily: root.fontFamily
-    onClicked: if (root.service) root.service.reconnect()
+    spacing: Style.space(6)
+
+    Button {
+      visible: root.isExpired
+      text: root.strings ? root.strings.t("setup.openDownloads") : "Open downloads ↗"
+      bordered: true
+      foreground: Commons.Color.accent
+      fontFamily: root.fontFamily
+      onClicked: if (root.service) root.service.openSoloistDownloads()
+    }
+
+    Button {
+      text: root.strings ? root.strings.t("setup.retry") : "Retry connection"
+      iconText: "󰑐"
+      bordered: true
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      onClicked: if (root.service) root.service.reconnect()
+    }
   }
 }

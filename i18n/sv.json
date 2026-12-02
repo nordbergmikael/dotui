@@ -1,6 +1,7 @@
 {
   "app.name": "DotUI",
   "tooltip.disconnected": "DotUI · Soloist ej ansluten",
+  "tooltip.soloistExpired": "DotUI · Soloist har gått ut — uppdatering krävs",
   "tooltip.connecting": "DotUI · Ansluter till Soloist...",
   "tooltip.awaitingConnect": "DotUI · Väntar på Spotify Connect",
   "tooltip.ready": "DotUI · Redo",
@@ -39,6 +40,10 @@
   "setup.disconnectedBody": "Starta Spotify Soloist lokalt med WebSocket-API aktiverat så ansluter DotUI automatiskt.",
   "setup.commandLabel": "Kör lokalt",
   "setup.retry": "Försök igen",
+  "setup.expiredTitle": "Soloist-binären har gått ut",
+  "setup.expiredMeta": "90-DAGARSGRÄNS NÅDD",
+  "setup.expiredBody": "Din installerade Spotify Soloist-version gick ut %1. Ladda ner en ny binär från Spotify och starta om Soloist.",
+  "setup.openDownloads": "Öppna nedladdningar ↗",
   "setup.awaitingTitle": "Para via Spotify Connect",
   "setup.awaitingMeta": "SOLOIST ONLINE · EJ INLOGGAD",
   "setup.awaitingBody": "Öppna Spotify på telefonen eller en annan enhet och välj \"%1\" under Connect-enheter för att logga in.",
@@ -125,5 +130,14 @@
   "settings.signedOut": "Ej inloggad",
   "settings.signOutShort": "Logga ut",
   "settings.reauthorize": "Godkänn igen",
-  "settings.reauthHint": "Godkänn en gång till för att kunna spara låtar med hjärtknappen."
+  "settings.reauthHint": "Godkänn en gång till för att kunna spara låtar med hjärtknappen.",
+  "settings.soloistDaysLine": "v%1 · %2 dagar kvar (%3)",
+  "settings.soloistExpiredLine": "v%1 · Utgången (%2)",
+  "settings.soloistDownloads": "Uppdatera ↗",
+  "soloist.expiringBanner": {
+    "one": "Soloist går ut om %1 dag — hämta ny binär.",
+    "other": "Soloist går ut om %1 dagar — hämta ny binär."
+  },
+  "soloist.expiredBanner": "Soloist-binären har gått ut — hämta ny binär.",
+  "soloist.updateButton": "Uppdatera ↗"
 }

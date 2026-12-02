@@ -121,7 +121,10 @@ Panel {
   }
 
   readonly property string barTooltip: {
-    if (!svc || svc.connectionState === "disconnected") return Sanitize.plainText(strings.t("tooltip.disconnected"))
+    if (!svc || svc.connectionState === "disconnected") {
+      if (svc && svc.soloistExpired) return Sanitize.plainText(strings.t("tooltip.soloistExpired"))
+      return Sanitize.plainText(strings.t("tooltip.disconnected"))
+    }
     if (svc.connectionState === "connecting") return Sanitize.plainText(strings.t("tooltip.connecting"))
     if (!svc.loggedIn) return Sanitize.plainText(strings.t("tooltip.awaitingConnect"))
     if (svc.trackTitle !== "") {
@@ -265,6 +268,7 @@ Panel {
         property bool _returnConsumed: false
         property bool showHelp: false
         property bool showSettings: false
+        property bool expiryBannerDismissed: false
         width: parent ? parent.width : Style.space(420)
         implicitHeight: bodyCol.implicitHeight
 
@@ -370,6 +374,69 @@ Panel {
                 Components.PlainText { text: strings.t("help.like"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.visualizer"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.volume"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+              }
+            }
+
+            BorderSurface {
+              visible: root.isReady && !panelRoot.showHelp && !panelRoot.showSettings && !!(root.svc && (root.svc.soloistExpired || (root.svc.soloistExpiringSoon && !panelRoot.expiryBannerDismissed)))
+              width: parent.width
+              implicitHeight: expiryBannerRow.implicitHeight + Style.space(12)
+              radius: Style.spacing.labelGap
+              color: Style.normalFillFor(root.foreground, Commons.Color.accent)
+              borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+
+              Item {
+                id: expiryBannerRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.margins: Style.space(6)
+                implicitHeight: Math.max(expiryMsg.implicitHeight, expiryActions.implicitHeight)
+
+                Components.PlainText {
+                  id: expiryMsg
+                  anchors.left: parent.left
+                  anchors.right: expiryActions.left
+                  anchors.rightMargin: Style.space(6)
+                  anchors.verticalCenter: parent.verticalCenter
+                  wrapMode: Text.WordWrap
+                  text: {
+                    if (!root.svc) return ""
+                    if (root.svc.soloistExpired) return strings.t("soloist.expiredBanner")
+                    var d = Math.max(0, Number(root.svc.soloistDaysRemaining) || 0)
+                    return strings.tn("soloist.expiringBanner", d).arg(Commons.I18n.formatNumber(d, 0))
+                  }
+                  color: root.svc && root.svc.soloistExpired ? (root.bar ? root.bar.urgent : Commons.Color.urgent) : Commons.Color.accent
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                }
+
+                Row {
+                  id: expiryActions
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.space(4)
+
+                  Button {
+                    text: strings.t("soloist.updateButton")
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    horizontalPadding: Style.space(6)
+                    verticalPadding: Style.space(2)
+                    onClicked: if (root.svc) root.svc.openSoloistDownloads()
+                  }
+
+                  Button {
+                    visible: !(root.svc && root.svc.soloistExpired)
+                    iconText: "󰅖"
+                    foreground: root.dim
+                    horizontalPadding: Style.space(4)
+                    verticalPadding: Style.space(2)
+                    onClicked: panelRoot.expiryBannerDismissed = true
+                  }
+                }
               }
             }
 

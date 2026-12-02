@@ -263,20 +263,59 @@ Column {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
+
+            PlainText {
+              width: parent.width
+              visible: !!(root.service && root.service.soloistVersion !== "")
+              elide: Text.ElideRight
+              text: {
+                if (!root.service || root.service.soloistVersion === "") return ""
+                if (root.service.soloistExpired) {
+                  return root.strings
+                    ? root.strings.t("settings.soloistExpiredLine").arg(root.service.soloistVersion).arg(root.service.soloistExpiresDate)
+                    : ("v" + root.service.soloistVersion + " · Expired (" + root.service.soloistExpiresDate + ")")
+                }
+                return root.strings
+                  ? root.strings.t("settings.soloistDaysLine").arg(root.service.soloistVersion).arg(Commons.I18n.formatNumber(root.service.soloistDaysRemaining, 0)).arg(root.service.soloistExpiresDate)
+                  : ("v" + root.service.soloistVersion + " · " + root.service.soloistDaysRemaining + "d left (" + root.service.soloistExpiresDate + ")")
+              }
+              color: root.service && root.service.soloistExpired
+                ? (root.bar ? root.bar.urgent : Commons.Color.urgent)
+                : (root.service && root.service.soloistExpiringSoon ? Commons.Color.accent : root.dim)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
           }
 
-          Button {
+          Row {
             id: reconnectBtn
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            text: root.strings ? root.strings.t("settings.reconnect") : "Reconnect"
-            bordered: true
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            fontSize: Style.font.caption
-            horizontalPadding: Style.space(8)
-            verticalPadding: Style.space(3)
-            onClicked: if (root.service) root.service.reconnect()
+            spacing: Style.space(6)
+
+            Button {
+              text: root.strings ? root.strings.t("settings.soloistDownloads") : "Update ↗"
+              bordered: true
+              foreground: root.service && (root.service.soloistExpired || root.service.soloistExpiringSoon)
+                ? Commons.Color.accent
+                : root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(8)
+              verticalPadding: Style.space(3)
+              onClicked: if (root.service) root.service.openSoloistDownloads()
+            }
+
+            Button {
+              text: root.strings ? root.strings.t("settings.reconnect") : "Reconnect"
+              bordered: true
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(8)
+              verticalPadding: Style.space(3)
+              onClicked: if (root.service) root.service.reconnect()
+            }
           }
         }
       }

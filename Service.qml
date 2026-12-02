@@ -15,6 +15,13 @@ QtObject {
   property string connectionReason: ""
   property string endpoint: ""
 
+  // Soloist binary build / 90-day expiration state
+  property string soloistVersion: ""
+  property string soloistExpiresDate: ""
+  property int soloistDaysRemaining: -1
+  property bool soloistExpiringSoon: false
+  property bool soloistExpired: false
+
   // Soloist auth & device state
   property bool loggedIn: false
   property bool isActiveDevice: false
@@ -319,6 +326,7 @@ QtObject {
   function deactivate() { sendCommand({ action: "deactivate" }) }
   function refreshQueue() { sendCommand({ action: "get_queue", limit: 20 }) }
   function reconnect() { sendCommand({ action: "reconnect" }) }
+  function openSoloistDownloads() { sendCommand({ action: "open_soloist_downloads" }) }
 
   // Spotify Web API auth controls
   function saveClientId(id) { sendCommand({ action: "web_set_client_id", clientId: String(id || "").trim() }) }
@@ -709,6 +717,16 @@ QtObject {
     if (msg.event === "prefs" && msg.data && typeof msg.data === "object") {
       _savedPrefs = msg.data
       applyEffectivePrefs()
+      return
+    }
+
+    if (msg.event === "soloist_build" && msg.data && typeof msg.data === "object") {
+      var b = msg.data
+      soloistVersion = String(b.version || "")
+      soloistExpiresDate = String(b.expiresDate || "")
+      soloistDaysRemaining = b.daysRemaining !== undefined ? Number(b.daysRemaining) : -1
+      soloistExpiringSoon = !!b.expiringSoon
+      soloistExpired = !!b.expired
       return
     }
 

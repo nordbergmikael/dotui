@@ -10,15 +10,19 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
+import shutil
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -35,9 +39,90 @@ MAX_TEXT_LEN = 300
 MAX_URL_LEN = 1024
 MAX_QUEUE_ITEMS = 100
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+SOLOIST_DOWNLOADS_URL = "https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates"
+SOLOIST_LIFETIME_DAYS = 90
+SOLOIST_WARN_DAYS = 14
+SOLOIST_VER_RE = re.compile(r"\bsoloist\s+([0-9]+(?:\.[0-9]+)+)\b", re.IGNORECASE)
+SOLOIST_BUILD_TS_RE = re.compile(r"\bbuild\s+(\d{9,12})\b")
+SOLOIST_YYYYMMDD_RE = re.compile(r"\((\d{8})\)")
 SPOTIFY_URI_RE = re.compile(
     r"^spotify:((track|album|playlist|artist|episode|show):[A-Za-z0-9]+|user:[A-Za-z0-9._-]+:collection)$"
 )
+
+
+def parse_soloist_version(output: str, now_ts: float | None = None) -> dict[str, Any] | None:
+    """Parse `soloist --version` output and compute 90-day build expiration."""
+    text = str(output or "").strip()
+    if not text:
+        return None
+    vm = SOLOIST_VER_RE.search(text)
+    version = vm.group(1) if vm else ""
+    build_ts: float | None = None
+    tm = SOLOIST_BUILD_TS_RE.search(text)
+    if tm:
+        try:
+            build_ts = float(int(tm.group(1)))
+        except ValueError:
+            build_ts = None
+    if build_ts is None:
+        dm = SOLOIST_YYYYMMDD_RE.search(text)
+        if dm:
+            try:
+                dt = datetime.strptime(dm.group(1), "%Y%m%d").replace(tzinfo=timezone.utc)
+                build_ts = dt.timestamp()
+            except ValueError:
+                build_ts = None
+    if build_ts is None:
+        return None
+
+    now = time.time() if now_ts is None else float(now_ts)
+    expires_ts = build_ts + SOLOIST_LIFETIME_DAYS * 86400.0
+    remaining_sec = expires_ts - now
+    expired = remaining_sec <= 0
+    days_remaining = 0 if expired else int(math.ceil(remaining_sec / 86400.0))
+    build_date = datetime.fromtimestamp(build_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+    expires_date = datetime.fromtimestamp(expires_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+    return {
+        "version": bound_text(version, 40),
+        "buildDate": build_date,
+        "expiresDate": expires_date,
+        "daysRemaining": days_remaining,
+        "expiringSoon": (not expired) and days_remaining <= SOLOIST_WARN_DAYS,
+        "expired": expired,
+    }
+
+
+def probe_soloist_version() -> dict[str, Any] | None:
+    candidates: list[str] = []
+    which_bin = shutil.which("soloist")
+    if which_bin:
+        candidates.append(which_bin)
+    local_bin = Path.home() / ".local" / "bin" / "soloist"
+    if local_bin.is_file():
+        candidates.append(str(local_bin))
+    usr_local = Path("/usr/local/bin/soloist")
+    if usr_local.is_file():
+        candidates.append(str(usr_local))
+
+    seen: set[str] = set()
+    for binary in candidates:
+        if binary in seen:
+            continue
+        seen.add(binary)
+        try:
+            proc = subprocess.run(
+                [binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            parsed = parse_soloist_version((proc.stdout or "") + "\n" + (proc.stderr or ""))
+            if parsed is not None:
+                return parsed
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
 
 
 def bound_text(value: Any, max_len: int = MAX_TEXT_LEN) -> str:
@@ -623,6 +708,7 @@ class DotuiBridge:
         self._wake = threading.Event()
         self._data_dir: str = ""
         self._ws_endpoint: str = ""
+        self._last_version_probe: float = 0.0
         self._auth = SpotifyAuthManager(
             on_status_change=lambda status: self.emit({"event": "web_auth", "data": status})
         )
@@ -669,7 +755,20 @@ class DotuiBridge:
             return
 
         if action == "reconnect":
+            self._web_pool.submit(self._check_soloist_version)
             self._force_reconnect()
+            return
+
+        if action == "open_soloist_downloads":
+            try:
+                subprocess.Popen(
+                    ["xdg-open", SOLOIST_DOWNLOADS_URL],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except OSError:
+                pass
             return
 
         if action == "play":
@@ -924,6 +1023,11 @@ class DotuiBridge:
         self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
         self.emit({"event": "pin_result", "ok": True, "error": ""})
 
+    def _check_soloist_version(self) -> None:
+        self._last_version_probe = time.monotonic()
+        info = probe_soloist_version()
+        self.emit({"event": "soloist_build", "data": info or {}})
+
     def _force_reconnect(self) -> None:
         with self._ws_lock:
             ws = self._ws
@@ -937,6 +1041,8 @@ class DotuiBridge:
 
         while not self._stop.is_set():
             self._wake.clear()
+            if time.monotonic() - self._last_version_probe >= 86400.0:
+                self._web_pool.submit(self._check_soloist_version)
             discovered = discover_ws_endpoint(self._data_dir, self._ws_endpoint)
             if discovered is None:
                 self._state.reset()
@@ -1046,6 +1152,7 @@ class DotuiBridge:
         self.emit({"event": "web_auth", "data": self._auth.status()})
         self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
         self.emit({"event": "prefs", "data": self._prefs.get_all()})
+        self._web_pool.submit(self._check_soloist_version)
         worker = threading.Thread(target=self._ws_loop, daemon=True)
         worker.start()
         try:
