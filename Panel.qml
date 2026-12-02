@@ -26,8 +26,16 @@ Panel {
 
   property bool peekVisible: false
   property string peekLabel: ""
+
+  TextMetrics {
+    id: peekMetrics
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+    text: root.peekLabel
+  }
+
   readonly property real peekTargetWidth: (!root.vertical && root.peekVisible && root.peekLabel !== "")
-    ? Math.min(Style.space(220), peekText.implicitWidth + Style.space(12))
+    ? Math.min(Style.space(240), Math.ceil(peekMetrics.advanceWidth) + Style.space(14))
     : 0
 
   implicitWidth: barButton.implicitWidth + peekTargetWidth
@@ -54,7 +62,7 @@ Panel {
       peekTimer.restart()
     }
     function onIsPlayingChanged() {
-      if (!root.svc || !root.svc.isPlaying) {
+      if (!root.svc || root.svc.playbackStatus === "paused" || root.svc.playbackStatus === "idle") {
         root.peekVisible = false
         peekTimer.stop()
       }
@@ -226,7 +234,7 @@ Panel {
       text: root.peekLabel
       color: root.barForeground
       font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
+      font.pixelSize: Style.font.bodySmall
       elide: Text.ElideRight
     }
 
