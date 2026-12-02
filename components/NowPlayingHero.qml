@@ -13,6 +13,7 @@ Column {
   property var strings: null
 
   signal artistClicked(string artistName)
+  signal settingsClicked()
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.4)
@@ -115,7 +116,12 @@ Column {
           spacing: Style.space(4)
 
           PlainText {
-            width: parent.width - (likeBtn.visible ? likeBtn.implicitWidth + titleRow.spacing : 0)
+            width: Math.max(
+              Style.space(40),
+              parent.width
+                - (likeBtn.visible ? likeBtn.implicitWidth + titleRow.spacing : 0)
+                - (settingsBtn.implicitWidth + titleRow.spacing)
+            )
             anchors.verticalCenter: parent.verticalCenter
             text: root.hasTrack ? root.service.trackTitle : (root.strings ? root.strings.t("player.nothingPlaying") : "Nothing playing")
             color: root.foreground
@@ -136,6 +142,17 @@ Column {
             horizontalPadding: Style.space(4)
             verticalPadding: Style.space(2)
             onClicked: if (root.service) root.service.toggleTrackSaved()
+          }
+
+          Button {
+            id: settingsBtn
+            anchors.verticalCenter: parent.verticalCenter
+            iconText: "󰒓"
+            foreground: root.dim
+            tooltipText: root.strings ? root.strings.t("settings.openTooltip") : "Settings"
+            horizontalPadding: Style.space(4)
+            verticalPadding: Style.space(2)
+            onClicked: root.settingsClicked()
           }
         }
 

@@ -165,6 +165,7 @@ All settings can be configured in the Omarchy shell plugin settings UI or overri
 ### Local Files
 
 - Client ID config: `~/.config/dotui/config.json` (`0600`)
+- UI preferences (from in-panel Settings `󰒓`): `~/.config/dotui/prefs.json` (`0600`)
 - Pinned playlists: `~/.config/dotui/pinned.json` (`0600`)
 - OAuth tokens: `~/.local/state/dotui/tokens.json` (`0600`, never stored in `shell.json`)
 - Auto-compiled C visualizer binary: `~/.cache/dotui/dotui-meter`

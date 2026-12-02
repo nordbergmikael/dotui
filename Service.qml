@@ -60,8 +60,10 @@ QtObject {
   property bool barTrackPeek: true
   property bool ambientGlow: true
   property bool showAudioFormat: true
+  property int volumeStep: 5
   property bool reduceMotion: false
-  property bool _visualizerUserSet: false
+  property var _savedPrefs: ({})
+  property var _lastShellSettings: ({})
   property bool _lastMeterEnabled: false
   property bool _lastMeterHighRate: false
 
@@ -81,6 +83,7 @@ QtObject {
   property int webRedirectPort: 8888
   property string webRedirectUri: "http://127.0.0.1:8888/callback"
   property bool webAuthenticated: false
+  property bool webHasLibraryModify: false
   property bool webAuthorizing: false
   property string webAuthError: ""
   property string webError: ""
@@ -187,14 +190,39 @@ QtObject {
     syncMeterState()
   }
 
-  function cycleVisualizerMode() {
-    _visualizerUserSet = true
-    visualizerMode = (visualizerMode === "bars") ? "off" : "bars"
+  function applyEffectivePrefs() {
+    var s = _lastShellSettings || ({})
+    var p = _savedPrefs || ({})
+
+    var vmRaw = p.visualizerMode !== undefined ? p.visualizerMode : (s.visualizerMode !== undefined ? s.visualizerMode : "bars")
+    visualizerMode = String(vmRaw || "bars").toLowerCase() === "off" ? "off" : "bars"
     if (visualizerMode === "off") {
       meterBars = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
       meterPeaks = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     }
+    barVisualizer = p.barVisualizer !== undefined ? !!p.barVisualizer : (s.barVisualizer !== undefined ? !!s.barVisualizer : true)
+    barTrackPeek = p.barTrackPeek !== undefined ? !!p.barTrackPeek : (s.barTrackPeek !== undefined ? !!s.barTrackPeek : true)
+    ambientGlow = p.ambientGlow !== undefined ? !!p.ambientGlow : (s.ambientGlow !== undefined ? !!s.ambientGlow : true)
+    showAudioFormat = p.showAudioFormat !== undefined ? !!p.showAudioFormat : (s.showAudioFormat !== undefined ? !!s.showAudioFormat : true)
+    var vsRaw = p.volumeStep !== undefined ? p.volumeStep : (s.volumeStep !== undefined ? s.volumeStep : 5)
+    volumeStep = Math.max(1, Math.min(20, Math.round(Number(vsRaw) || 5)))
     syncMeterState()
+  }
+
+  function setPref(key, value) {
+    var next = ({})
+    var prev = _savedPrefs || ({})
+    for (var k in prev) next[k] = prev[k]
+    next[key] = value
+    _savedPrefs = next
+    applyEffectivePrefs()
+    var patch = ({})
+    patch[key] = value
+    sendCommand({ action: "save_prefs", prefs: patch })
+  }
+
+  function cycleVisualizerMode() {
+    setPref("visualizerMode", (visualizerMode === "bars") ? "off" : "bars")
   }
 
   function syncMeterState(force) {
@@ -238,15 +266,8 @@ QtObject {
       })
     }
 
-    if (!_visualizerUserSet && settings.visualizerMode !== undefined) {
-      var vm = String(settings.visualizerMode || "bars").toLowerCase()
-      visualizerMode = (vm === "off") ? "off" : "bars"
-    }
-    if (settings.barVisualizer !== undefined) barVisualizer = !!settings.barVisualizer
-    if (settings.barTrackPeek !== undefined) barTrackPeek = !!settings.barTrackPeek
-    if (settings.ambientGlow !== undefined) ambientGlow = !!settings.ambientGlow
-    if (settings.showAudioFormat !== undefined) showAudioFormat = !!settings.showAudioFormat
-    syncMeterState()
+    _lastShellSettings = settings
+    applyEffectivePrefs()
   }
 
   function sendCommand(payload) {
@@ -663,6 +684,7 @@ QtObject {
       webRedirectPort = Number(a.redirectPort) || 8888
       webRedirectUri = String(a.redirectUri || "http://127.0.0.1:8888/callback")
       webAuthenticated = !!a.authenticated
+      webHasLibraryModify = !!a.hasLibraryModify
       webAuthorizing = !!a.authorizing
       webAuthError = String(a.error || "")
       return
@@ -681,6 +703,12 @@ QtObject {
     if (msg.event === "pin_result") {
       pinPending = false
       pinError = msg.ok ? "" : String(msg.error || "")
+      return
+    }
+
+    if (msg.event === "prefs" && msg.data && typeof msg.data === "object") {
+      _savedPrefs = msg.data
+      applyEffectivePrefs()
       return
     }
 

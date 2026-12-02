@@ -17,7 +17,7 @@ Panel {
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property int volumeStep: Math.max(1, Math.min(20, Number(setting("volumeStep", 5)) || 5))
+  readonly property int volumeStep: svc ? svc.volumeStep : Math.max(1, Math.min(20, Number(setting("volumeStep", 5)) || 5))
 
   readonly property bool isConnected: !!(svc && svc.connectionState === "connected")
   readonly property bool isLoggedIn: !!(svc && svc.loggedIn)
@@ -264,6 +264,7 @@ Panel {
         property alias browseView: browse
         property bool _returnConsumed: false
         property bool showHelp: false
+        property bool showSettings: false
         width: parent ? parent.width : Style.space(420)
         implicitHeight: bodyCol.implicitHeight
 
@@ -275,6 +276,10 @@ Panel {
           onCloseRequested: {
             if (panelRoot.showHelp) {
               panelRoot.showHelp = false
+              return
+            }
+            if (panelRoot.showSettings) {
+              panelRoot.showSettings = false
               return
             }
             if (browse.stepBack()) {
@@ -309,10 +314,11 @@ Panel {
 
           onTextKey: function(ch, modifiers) {
             if (ch === "?") {
+              panelRoot.showSettings = false
               panelRoot.showHelp = !panelRoot.showHelp
               return
             }
-            if (!root.isReady || !root.svc || panelRoot.showHelp) return
+            if (!root.isReady || !root.svc || panelRoot.showHelp || panelRoot.showSettings) return
             if (ch === "/") browse.focusSearch()
             else if (ch === "q") browse.queueCursorItem()
             else if (ch === "n") root.svc.next()
@@ -367,9 +373,22 @@ Panel {
               }
             }
 
+            Components.SettingsView {
+              width: parent.width
+              visible: panelRoot.showSettings && !panelRoot.showHelp
+              bar: root.bar
+              service: root.svc
+              strings: strings
+              onCloseRequested: panelRoot.showSettings = false
+              onHelpRequested: {
+                panelRoot.showSettings = false
+                panelRoot.showHelp = true
+              }
+            }
+
             Components.SetupView {
               width: parent.width
-              visible: !root.isReady && !panelRoot.showHelp
+              visible: !root.isReady && !panelRoot.showHelp && !panelRoot.showSettings
               bar: root.bar
               service: root.svc
               strings: strings
@@ -377,15 +396,19 @@ Panel {
 
             Components.NowPlayingHero {
               width: parent.width
-              visible: root.isReady && !panelRoot.showHelp
+              visible: root.isReady && !panelRoot.showHelp && !panelRoot.showSettings
               bar: root.bar
               service: root.svc
               strings: strings
               onArtistClicked: function(artistName) { browse.searchArtist(artistName) }
+              onSettingsClicked: {
+                panelRoot.showHelp = false
+                panelRoot.showSettings = true
+              }
             }
 
             PanelSeparator {
-              visible: root.isReady && !panelRoot.showHelp
+              visible: root.isReady && !panelRoot.showHelp && !panelRoot.showSettings
               width: parent.width
               foreground: root.foreground
             }
@@ -393,7 +416,7 @@ Panel {
             Components.BrowseView {
               id: browse
               width: parent.width
-              visible: root.isReady && !panelRoot.showHelp
+              visible: root.isReady && !panelRoot.showHelp && !panelRoot.showSettings
               bar: root.bar
               service: root.svc
               strings: strings

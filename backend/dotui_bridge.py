@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 
 from audio_meter import PipeWireAudioMeter
 from pinned_playlists import PinnedPlaylistsStore, parse_playlist_input
+from prefs_store import PrefsStore
 from spotify_api import SpotifyApiClient, SpotifyApiError, SpotifyForbiddenError
 from spotify_auth import SpotifyAuthError, SpotifyAuthManager
 
@@ -627,6 +628,7 @@ class DotuiBridge:
         )
         self._api = SpotifyApiClient(self._auth)
         self._pinned = PinnedPlaylistsStore()
+        self._prefs = PrefsStore()
         self._meter = PipeWireAudioMeter(
             emit_meter=lambda frame: self.emit({"event": "audio_meter", "data": frame}),
             emit_format=lambda fmt: self.emit({"event": "audio_format", "data": fmt}),
@@ -805,6 +807,11 @@ class DotuiBridge:
             pid = str(msg.get("playlistId") or "").strip()
             self._pinned.remove(pid)
             self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
+            return
+
+        if action == "save_prefs":
+            updated = self._prefs.update(msg.get("prefs"))
+            self.emit({"event": "prefs", "data": updated})
             return
 
         if action in (
@@ -1038,6 +1045,7 @@ class DotuiBridge:
     def run(self) -> None:
         self.emit({"event": "web_auth", "data": self._auth.status()})
         self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
+        self.emit({"event": "prefs", "data": self._prefs.get_all()})
         worker = threading.Thread(target=self._ws_loop, daemon=True)
         worker.start()
         try:
