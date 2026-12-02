@@ -98,8 +98,9 @@ Playback, queue, and controls work immediately with Soloist alone. To browse pla
 | Middle click | Next track |
 | Scroll wheel | Adjust Soloist volume (`±volumeStep`) |
 
-### Panel Tips
+### Tips
 
+- **Enable Lossless audio (FLAC):** Soloist supports up to 24-bit/44.1 kHz Lossless audio. Open an official Spotify client (mobile or desktop), connect to your Soloist device under **Spotify Connect**, open the device's **Audio Quality** settings, and set quality to **Lossless**. Soloist will keep using Lossless automatically whenever you play through DotUI.
 - **Click the artist name** next to the album art to jump directly to **Search → Artists** for that artist.
 - **Click or drag** on the spectrum bars to seek within the current track (right-click toggles spectrum on/off).
 - **Pin any playlist** via the **Pin playlist** button at the top of the **Playlists** tab.
