@@ -2,6 +2,8 @@
 
 A native **Omarchy shell** plugin for Spotify playback control, library browsing, and real-time PipeWire audio visualization — built for speed, low CPU usage, and keyboard-first control.
 
+![DotUI preview](preview.png)
+
 ## Features
 
 - **100% local playback control** over [Spotify Soloist](https://developer.spotify.com/documentation/soloist/reference) loopback WebSocket (`127.0.0.1`) — instant play/pause, seek, volume, shuffle, repeat, queue, and device activation with zero cloud polling.
