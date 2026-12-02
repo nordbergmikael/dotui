@@ -6,8 +6,9 @@ A native **Omarchy shell** plugin for Spotify playback control, library browsing
 
 ## Features
 
-- **100% local playback control** over [Spotify Soloist](https://developer.spotify.com/documentation/soloist/reference) loopback WebSocket (`127.0.0.1`) — instant play/pause, seek, volume, shuffle, repeat, queue, and device activation with zero cloud polling.
-- **Read-only Spotify Web API (OAuth 2.0 PKCE)** — browse your **Playlists** (with **Liked Songs** pinned at the top), **Search** (Tracks, Artists, Albums, Playlists), and **Library** (Liked, Recently Played, Saved Albums, Followed Artists), with full drill-down views and subtle active track/playlist highlighting.
+- **100% local playback control** over [Spotify Soloist](https://developer.spotify.com/documentation/soloist/reference) loopback WebSocket (`127.0.0.1`) — instant play/pause, seek, volume, shuffle, repeat, queue, device activation, optional **pause on screen lock**, and automatic **90-day Soloist build expiry warnings** with zero cloud polling.
+- **Spotify Web API (OAuth 2.0 PKCE)** — browse your **Playlists** (with **Liked Songs** pinned at the top), **Search** (Tracks, Artists, Albums, Playlists), and **Library** (Liked, Recently Played, Saved Albums, Followed Artists), save/remove tracks with the **Heart** (`♥` / `f`) button, and get full drill-down views with subtle active track/playlist highlighting.
+- **In-panel Settings (`󰒓`)** — toggle spectrum bars, bar mini-EQ, bar track peek, ambient cover glow, PipeWire audio format pill, scroll volume step, and pause on screen lock directly inside the panel, plus live Soloist build expiry status and Web API connection controls.
 - **Local Pinned Playlists** — paste any Spotify playlist link, URI, or ID (including followed playlists or Spotify editorial/algorithmic mixes like *Discover Weekly* and *Daily Mix*) to pin it at the top of your Playlists tab and play it directly through Soloist.
 - **Click-to-search artist** — click the artist name next to the album art in *Now Playing* to jump directly to **Search → Artists** for that artist.
 - **Real-time PipeWire audio visualizer** — 20-band seekable spectrum bars, 4-bar topbar mini-EQ, subtle ambient album-art glow, and live PipeWire sample rate/format pill. Auto-compiles a tiny native C binary (`~1%` total CPU, `0%` when paused or disabled) with automatic Python/`pw-cat` fallback.
@@ -157,6 +158,7 @@ All settings can be configured in the Omarchy shell plugin settings UI or overri
 | `ambientGlow` | `true` | Subtle blurred album-art glow behind Now Playing. |
 | `showAudioFormat` | `true` | Show live PipeWire sample rate & format pill beside the device name. |
 | `volumeStep` | `5` | Volume percentage change per scroll-wheel step (`1`–`20`). |
+| `pauseOnLock` | `false` | Automatically pause Soloist playback when the Wayland/Hyprland screen locks (`0%` idle CPU when off or paused). |
 | `redirectPort` | `8888` | Local `127.0.0.1` callback port for Spotify PKCE sign-in. |
 | `clientId` | `""` | Optional override for the Client ID saved in `~/.config/dotui/config.json`. |
 | `soloistDataDir` | `""` | Optional path override for Soloist's `ws.addr` / `ws.port` directory. |

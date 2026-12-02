@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only Spotify Web API client (zero external dependencies).
+"""Spotify Web API client (zero external dependencies).
 
 Supports Spotify's 2026 Web API updates:
 - Playlist items via GET /v1/playlists/{id}/items (items[].item + legacy track fallback)
-- Graceful handling of 403 on non-owned playlists (user can still play via Soloist URI)
+- Library saved-track checks & mutations via GET /v1/me/library/contains and PUT/DELETE /v1/me/library
+- Graceful handling of 403/404 on non-owned/editorial playlists (user can still play via Soloist URI)
 - Search limit capped at 10 per page with pagination flags
 - Strictly fixed https://api.spotify.com/v1 base, timeouts, and 2 MiB response cap
 """

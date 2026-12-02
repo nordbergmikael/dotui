@@ -209,6 +209,19 @@ Column {
         }
       }
 
+      Toggle {
+        width: parent.width
+        implicitHeight: Style.space(44)
+        foreground: root.foreground
+        accent: Commons.Color.accent
+        fontFamily: root.fontFamily
+        titleSize: Style.font.bodySmall
+        label: root.strings ? root.strings.t("settings.pauseOnLockLabel") : "Pause on screen lock"
+        description: root.strings ? root.strings.t("settings.pauseOnLockDesc") : "Automatically pause playback when the screen locks"
+        checked: !!(root.service && root.service.pauseOnLock)
+        onClicked: if (root.service) root.service.setPref("pauseOnLock", !checked)
+      }
+
       PanelSectionHeader {
         foreground: root.foreground
         fontFamily: root.fontFamily

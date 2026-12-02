@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 
 import dotui_bridge as bridge  # noqa: E402
-import spotify_api as api  # noqa: E402
 
 
 class TestSecurityAndI18n(unittest.TestCase):
@@ -41,6 +40,9 @@ assert(!/[\\x00-\\x1f\\x7f]/.test(script));
 
 const longStr = plainText("A".repeat(400), 50);
 assert.strictEqual(longStr.length, 50);
+
+assert.strictEqual(clipText("Rock & Roll\\x00\\n  Live", 80), "Rock & Roll Live");
+assert.strictEqual(clipText("A".repeat(100), 10).length, 10);
 
 assert.strictEqual(formatDuration(0), "0:00");
 assert.strictEqual(formatDuration(65000), "1:05");
@@ -139,6 +141,13 @@ console.log("SANITIZE_OK");
                         sorted(placeholder_re.findall(sv_val[form])),
                         f"Plural placeholder mismatch for {key}.{form}",
                     )
+
+        qml_corpus = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in list(ROOT.glob("*.qml")) + list((ROOT / "components").glob("*.qml"))
+        )
+        unused = [k for k in sorted(en.keys()) if f'"{k}"' not in qml_corpus]
+        self.assertEqual(unused, [], f"Unused i18n keys found: {unused}")
 
     def test_omarchy_plugin_validate_passes(self) -> None:
         validator = shutil.which("omarchy")

@@ -375,6 +375,15 @@ class TestDotuiBridge(unittest.TestCase):
         self.assertEqual(info_fb["version"], "1.5.0")
         self.assertEqual(info_fb["buildDate"], "2026-12-01")
 
+    def test_hyprland_monitors_locked_detection(self) -> None:
+        self.assertFalse(bridge.is_hyprland_monitors_locked(None))
+        self.assertFalse(bridge.is_hyprland_monitors_locked([]))
+        self.assertFalse(bridge.is_hyprland_monitors_locked([{"name": "DP-1", "solitaryBlockedBy": ["WINDOWED"]}]))
+        self.assertTrue(bridge.is_hyprland_monitors_locked([
+            {"name": "DP-1", "solitaryBlockedBy": ["WINDOWED"]},
+            {"name": "DP-2", "solitaryBlockedBy": ["LOCK"]},
+        ]))
+
 
 if __name__ == "__main__":
     unittest.main()

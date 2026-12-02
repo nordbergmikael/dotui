@@ -68,6 +68,8 @@ QtObject {
   property bool ambientGlow: true
   property bool showAudioFormat: true
   property int volumeStep: 5
+  property bool pauseOnLock: false
+  property bool _lastPauseOnLockSent: false
   property bool reduceMotion: false
   property var _savedPrefs: ({})
   property var _lastShellSettings: ({})
@@ -213,7 +215,15 @@ QtObject {
     showAudioFormat = p.showAudioFormat !== undefined ? !!p.showAudioFormat : (s.showAudioFormat !== undefined ? !!s.showAudioFormat : true)
     var vsRaw = p.volumeStep !== undefined ? p.volumeStep : (s.volumeStep !== undefined ? s.volumeStep : 5)
     volumeStep = Math.max(1, Math.min(20, Math.round(Number(vsRaw) || 5)))
+    pauseOnLock = p.pauseOnLock !== undefined ? !!p.pauseOnLock : (s.pauseOnLock !== undefined ? !!s.pauseOnLock : false)
     syncMeterState()
+    syncPauseOnLock()
+  }
+
+  function syncPauseOnLock(force) {
+    if (!force && pauseOnLock === _lastPauseOnLockSent) return
+    _lastPauseOnLockSent = pauseOnLock
+    sendCommand({ action: "set_pause_on_lock", enabled: pauseOnLock })
   }
 
   function setPref(key, value) {
@@ -805,6 +815,7 @@ QtObject {
         redirectPort: root.configRedirectPort
       })
       root.syncMeterState(true)
+      root.syncPauseOnLock(true)
     }
 
     onExited: function(exitCode) {

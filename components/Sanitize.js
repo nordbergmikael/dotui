@@ -13,6 +13,17 @@ function plainText(value, maxLen) {
   return s
 }
 
+// Strips control characters and clips length without HTML-escaping,
+// for plugin-owned PlainText elements (which already enforce Text.PlainText).
+function clipText(value, maxLen) {
+  var s = String(value === undefined || value === null ? "" : value)
+  s = s.replace(/[\u0000-\u001F\u007F]/g, " ")
+  s = s.replace(/\s+/g, " ").trim()
+  var limit = (typeof maxLen === "number" && maxLen > 0) ? Math.floor(maxLen) : 240
+  if (s.length > limit) s = s.slice(0, Math.max(1, limit - 1)) + "…"
+  return s
+}
+
 function formatDuration(ms) {
   var totalSeconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
   var hours = Math.floor(totalSeconds / 3600)

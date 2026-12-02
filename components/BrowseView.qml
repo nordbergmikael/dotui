@@ -258,10 +258,10 @@ Column {
     }
   }
 
-  // Top tab bar + sign-out button
+  // Top tab bar
   Item {
     width: parent.width
-    height: Math.max(tabBar.implicitHeight, signOutBtn.implicitHeight)
+    height: tabBar.implicitHeight
 
     ButtonGroup {
       id: tabBar
@@ -280,19 +280,6 @@ Column {
         { value: "queue", label: root.strings ? root.strings.t("tabs.queue") : "Queue" }
       ]
       onChanged: function(val) { root.selectTab(val) }
-    }
-
-    Button {
-      id: signOutBtn
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      visible: root.webAuthed && root.activeTab !== "queue"
-      iconText: "󰍃"
-      tooltipText: root.strings ? root.strings.t("web.signOut") : "Sign out"
-      foreground: root.dim
-      horizontalPadding: Style.space(5)
-      verticalPadding: Style.space(3)
-      onClicked: if (root.service) root.service.logoutWeb()
     }
   }
 

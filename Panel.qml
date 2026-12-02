@@ -57,7 +57,7 @@ Panel {
     function onTrackChanged(uri, title, artist) {
       if (!root.svc || !root.svc.barTrackPeek || root.opened || root.vertical) return
       var label = artist !== "" ? (title + " — " + artist) : title
-      root.peekLabel = Sanitize.plainText(label, 80)
+      root.peekLabel = Sanitize.clipText(label, 80)
       root.peekVisible = true
       peekTimer.restart()
     }

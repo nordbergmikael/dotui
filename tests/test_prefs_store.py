@@ -25,6 +25,7 @@ class TestPrefsStore(unittest.TestCase):
             "barTrackPeek": True,
             "ambientGlow": False,
             "showAudioFormat": 1,
+            "pauseOnLock": 1,
             "volumeStep": 99,
             "unknownKey": "ignored",
         })
@@ -34,6 +35,7 @@ class TestPrefsStore(unittest.TestCase):
             "barTrackPeek": True,
             "ambientGlow": False,
             "showAudioFormat": True,
+            "pauseOnLock": True,
             "volumeStep": 20,
         })
         self.assertEqual(prefs.sanitize_prefs({"volumeStep": 0})["volumeStep"], 1)

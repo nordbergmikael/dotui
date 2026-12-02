@@ -28,7 +28,7 @@ def sanitize_prefs(raw: Any) -> dict[str, Any]:
     if "visualizerMode" in raw:
         vm = str(raw["visualizerMode"] or "").strip().lower()
         out["visualizerMode"] = "off" if vm == "off" else "bars"
-    for key in ("barVisualizer", "barTrackPeek", "ambientGlow", "showAudioFormat"):
+    for key in ("barVisualizer", "barTrackPeek", "ambientGlow", "showAudioFormat", "pauseOnLock"):
         if key in raw:
             out[key] = bool(raw[key])
     if "volumeStep" in raw:

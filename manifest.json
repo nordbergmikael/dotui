@@ -31,6 +31,7 @@
       "clientId": "",
       "redirectPort": 8888,
       "volumeStep": 5,
+      "pauseOnLock": false,
       "visualizerMode": "bars",
       "barVisualizer": true,
       "barTrackPeek": true,
@@ -78,6 +79,13 @@
         "step": 1,
         "defaultValue": 5,
         "description": "Volume percentage change per mouse wheel step on the bar icon."
+      },
+      {
+        "key": "pauseOnLock",
+        "type": "boolean",
+        "label": "Pause on screen lock",
+        "defaultValue": false,
+        "description": "Automatically pause Soloist playback when the Hyprland/Wayland screen locks."
       },
       {
         "key": "visualizerMode",

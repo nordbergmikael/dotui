@@ -125,6 +125,44 @@ def probe_soloist_version() -> dict[str, Any] | None:
     return None
 
 
+def is_hyprland_monitors_locked(monitors: Any) -> bool:
+    """Return True when Hyprland reports an active Wayland session lock on any monitor."""
+    if not isinstance(monitors, list):
+        return False
+    for mon in monitors:
+        if not isinstance(mon, dict):
+            continue
+        blocked = mon.get("solitaryBlockedBy")
+        if isinstance(blocked, list) and "LOCK" in blocked:
+            return True
+    return False
+
+
+def is_hyprland_session_locked() -> bool:
+    """Query Hyprland's local IPC socket for an active ext-session-lock-v1 lock."""
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not sig or not runtime:
+        return False
+    sock_path = Path(runtime) / "hypr" / sig / ".socket.sock"
+    if not sock_path.exists():
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.5)
+            sock.connect(str(sock_path))
+            sock.sendall(b"j/monitors")
+            chunks: list[bytes] = []
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+        return is_hyprland_monitors_locked(json.loads(b"".join(chunks).decode("utf-8", errors="replace")))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return False
+
+
 def bound_text(value: Any, max_len: int = MAX_TEXT_LEN) -> str:
     if value is None:
         return ""
@@ -709,6 +747,9 @@ class DotuiBridge:
         self._data_dir: str = ""
         self._ws_endpoint: str = ""
         self._last_version_probe: float = 0.0
+        self._pause_on_lock: bool = False
+        self._lock_wake = threading.Event()
+        self._lock_thread: threading.Thread | None = None
         self._auth = SpotifyAuthManager(
             on_status_change=lambda status: self.emit({"event": "web_auth", "data": status})
         )
@@ -913,6 +954,15 @@ class DotuiBridge:
             self.emit({"event": "prefs", "data": updated})
             return
 
+        if action == "set_pause_on_lock":
+            enabled = bool(msg.get("enabled", False))
+            self._pause_on_lock = enabled
+            if enabled and (self._lock_thread is None or not self._lock_thread.is_alive()):
+                self._lock_thread = threading.Thread(target=self._lock_watch_loop, daemon=True)
+                self._lock_thread.start()
+            self._lock_wake.set()
+            return
+
         if action in (
             "web_playlists",
             "web_playlist_items",
@@ -1023,6 +1073,31 @@ class DotuiBridge:
         self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
         self.emit({"event": "pin_result", "ok": True, "error": ""})
 
+    def _lock_watch_loop(self) -> None:
+        was_locked = False
+        while not self._stop.is_set():
+            self._lock_wake.clear()
+            if not self._pause_on_lock:
+                was_locked = False
+                self._lock_wake.wait(5.0)
+                continue
+            with self._state_lock:
+                is_playing = self._state.status == "playing"
+            if not is_playing:
+                if was_locked:
+                    if not is_hyprland_session_locked():
+                        was_locked = False
+                    else:
+                        self._lock_wake.wait(2.0)
+                        continue
+                self._lock_wake.wait(5.0)
+                continue
+            locked = is_hyprland_session_locked()
+            if locked and not was_locked:
+                self._send_soloist({"type": "command", "command": "pause"})
+            was_locked = locked
+            self._lock_wake.wait(1.5)
+
     def _check_soloist_version(self) -> None:
         self._last_version_probe = time.monotonic()
         info = probe_soloist_version()
@@ -1045,14 +1120,16 @@ class DotuiBridge:
                 self._web_pool.submit(self._check_soloist_version)
             discovered = discover_ws_endpoint(self._data_dir, self._ws_endpoint)
             if discovered is None:
-                self._state.reset()
+                with self._state_lock:
+                    self._state.reset()
+                    snap = self._state.snapshot()
                 self.emit({
                     "event": "status",
                     "connection": "disconnected",
                     "reason": "endpoint_not_found",
                     "endpoint": "",
                 })
-                self.emit({"event": "state", "data": self._state.snapshot()})
+                self.emit({"event": "state", "data": snap})
                 delay = backoffs[min(attempt, len(backoffs) - 1)]
                 attempt += 1
                 self._wake.wait(delay)
@@ -1123,6 +1200,8 @@ class DotuiBridge:
                         now_logged_in = self._state.logged_in
                     if changed and snap is not None:
                         self.emit({"event": "state", "data": snap})
+                        if self._pause_on_lock:
+                            self._lock_wake.set()
                         if not was_logged_in and now_logged_in:
                             self._send_soloist({"type": "command", "command": "get_queue", "limit": 20})
             except (OSError, WebSocketError) as exc:
@@ -1168,11 +1247,14 @@ class DotuiBridge:
                     self.handle_action(msg)
         finally:
             self._stop.set()
+            self._lock_wake.set()
             self._meter.stop()
             self._web_pool.shutdown(wait=False, cancel_futures=True)
             self._api.close()
             self._force_reconnect()
             worker.join(timeout=2.0)
+            if self._lock_thread is not None and self._lock_thread.is_alive():
+                self._lock_thread.join(timeout=1.5)
 
 
 def main() -> int:
