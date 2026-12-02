@@ -70,6 +70,10 @@ QtObject {
   property bool trackSavedPending: false
   property string _checkedSavedUri: ""
   property int _latestSavedReq: 0
+  property string _lastNotifiedTrackUri: ""
+  property bool _hasSeenInitialTrack: false
+
+  signal trackChanged(string uri, string title, string artist)
 
   // Spotify Web API auth state
   property bool webHasClientId: false
@@ -697,6 +701,15 @@ QtObject {
         trackSaved = false
         _checkedSavedUri = ""
         if (openPanelCount > 0 && webAuthenticated) checkCurrentTrackSaved()
+      }
+      if (trackUri !== "" && trackTitle !== "") {
+        if (!_hasSeenInitialTrack) {
+          _lastNotifiedTrackUri = trackUri
+          _hasSeenInitialTrack = true
+        } else if (playbackStatus === "playing" && trackUri !== _lastNotifiedTrackUri) {
+          _lastNotifiedTrackUri = trackUri
+          root.trackChanged(trackUri, trackTitle, trackArtist)
+        }
       }
       trackArtUrl = String(d.trackArtUrl || "")
       durationMs = Math.max(0, Number(d.durationMs) || 0)

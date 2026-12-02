@@ -15,7 +15,6 @@ Panel {
   readonly property var svc: bar && bar.shell ? bar.shell.serviceFor("io.github.nordbergmikael.dotui") : null
   readonly property bool vertical: !!(bar && bar.vertical)
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
-  readonly property color barForeground: bar && bar.barForeground ? bar.barForeground : foreground
   readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property int volumeStep: Math.max(1, Math.min(20, Number(setting("volumeStep", 5)) || 5))
@@ -25,37 +24,17 @@ Panel {
   readonly property bool isPlaying: !!(svc && svc.isPlaying)
   readonly property bool isReady: isConnected && isLoggedIn
 
-  implicitWidth: barRow.implicitWidth
-  implicitHeight: barButton.implicitHeight
-
   property bool peekVisible: false
   property string peekLabel: ""
-  property string _lastPeekUri: ""
-  property bool _peekInitialized: false
+  readonly property real peekTargetWidth: (!root.vertical && root.peekVisible && root.peekLabel !== "")
+    ? Math.min(Style.space(220), peekText.implicitWidth + Style.space(12))
+    : 0
 
-  function maybeTriggerPeek() {
-    if (!svc) return
-    var uri = String(svc.trackUri || "")
-    var title = String(svc.trackTitle || "")
-    if (!svc.isPlaying) {
-      peekVisible = false
-      peekTimer.stop()
-      return
-    }
-    if (uri === "" || title === "") return
-    if (!_peekInitialized) {
-      _lastPeekUri = uri
-      _peekInitialized = true
-      return
-    }
-    if (uri === _lastPeekUri) return
-    _lastPeekUri = uri
-    if (svc.barTrackPeek && !root.opened && !root.vertical && !Style.reduceMotion) {
-      var artist = String(svc.trackArtist || "")
-      peekLabel = Sanitize.plainText(artist !== "" ? (title + " — " + artist) : title, 80)
-      peekVisible = true
-      peekTimer.restart()
-    }
+  implicitWidth: barButton.implicitWidth + peekTargetWidth
+  implicitHeight: barButton.implicitHeight
+
+  Behavior on implicitWidth {
+    NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
   }
 
   Timer {
@@ -67,9 +46,19 @@ Panel {
 
   Connections {
     target: root.svc
-    function onTrackUriChanged() { root.maybeTriggerPeek() }
-    function onTrackTitleChanged() { root.maybeTriggerPeek() }
-    function onIsPlayingChanged() { root.maybeTriggerPeek() }
+    function onTrackChanged(uri, title, artist) {
+      if (!root.svc || !root.svc.barTrackPeek || root.opened || root.vertical) return
+      var label = artist !== "" ? (title + " — " + artist) : title
+      root.peekLabel = Sanitize.plainText(label, 80)
+      root.peekVisible = true
+      peekTimer.restart()
+    }
+    function onIsPlayingChanged() {
+      if (!root.svc || !root.svc.isPlaying) {
+        root.peekVisible = false
+        peekTimer.stop()
+      }
+    }
   }
 
   Commons.Translations {
@@ -190,64 +179,61 @@ Panel {
     }
   }
 
-  Row {
-    id: barRow
-    spacing: 0
+  BarIconButton {
+    id: barButton
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+    bar: root.bar
+    text: "󰓇"
+    iconComponent: (root.isPlaying && root.svc && root.svc.barVisualizer && !Style.reduceMotion) ? miniEqComponent : null
+    active: root.isPlaying
+    activeColor: Commons.Color.accent
+    dimmed: !root.isReady
+    tooltipText: root.barTooltip
 
-    BarIconButton {
-      id: barButton
-      bar: root.bar
-      text: "󰓇"
-      iconComponent: (root.isPlaying && root.svc && root.svc.barVisualizer && !Style.reduceMotion) ? miniEqComponent : null
-      active: root.isPlaying
-      activeColor: Commons.Color.accent
-      dimmed: !root.isReady
-      tooltipText: root.barTooltip
-
-      onPressed: function(button) {
-        if (button === Qt.LeftButton) {
-          root.toggle()
-        } else if (button === Qt.RightButton) {
-          if (root.svc && root.isReady) root.svc.playPause()
-        } else if (button === Qt.MiddleButton) {
-          if (root.svc && root.isReady) root.svc.next()
-        }
-      }
-
-      onWheelMoved: function(delta) {
-        if (!root.svc || !root.isReady) return
-        root.svc.adjustVolume((delta > 0 ? 1 : -1) * root.volumeStep)
+    onPressed: function(button) {
+      if (button === Qt.LeftButton) {
+        root.toggle()
+      } else if (button === Qt.RightButton) {
+        if (root.svc && root.isReady) root.svc.playPause()
+      } else if (button === Qt.MiddleButton) {
+        if (root.svc && root.isReady) root.svc.next()
       }
     }
 
-    Item {
-      id: peekBox
-      clip: true
-      visible: !root.vertical && width > 0.5
-      height: barButton.implicitHeight
-      width: root.peekVisible ? Math.min(Style.space(220), peekText.implicitWidth + Style.space(10)) : 0
+    onWheelMoved: function(delta) {
+      if (!root.svc || !root.isReady) return
+      root.svc.adjustVolume((delta > 0 ? 1 : -1) * root.volumeStep)
+    }
+  }
 
-      Behavior on width {
-        NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
-      }
+  Item {
+    id: peekBox
+    anchors.left: barButton.right
+    anchors.right: parent.right
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    clip: true
+    visible: !root.vertical && (root.width - barButton.implicitWidth) > 1
 
-      Components.PlainText {
-        id: peekText
-        anchors.verticalCenter: parent.verticalCenter
-        x: Style.space(4)
-        width: Math.min(implicitWidth, Style.space(210))
-        text: root.peekLabel
-        color: root.barForeground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        elide: Text.ElideRight
-      }
+    Components.PlainText {
+      id: peekText
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.leftMargin: Style.space(4)
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(6)
+      text: root.peekLabel
+      color: root.barForeground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      elide: Text.ElideRight
+    }
 
-      MouseArea {
-        anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.toggle()
-      }
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.toggle()
     }
   }
 
