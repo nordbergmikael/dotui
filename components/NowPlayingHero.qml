@@ -12,6 +12,8 @@ Column {
   property var service: null
   property var strings: null
 
+  signal artistClicked(string artistName)
+
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.4)
   readonly property color dimmer: Qt.darker(foreground, 1.7)
@@ -118,11 +120,24 @@ Column {
         PlainText {
           width: parent.width
           text: root.service && root.service.trackArtist ? root.service.trackArtist : ""
-          color: root.dim
+          color: artistMouse.containsMouse ? Commons.Color.accent : root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
+          font.underline: artistMouse.containsMouse
           elide: Text.ElideRight
           visible: text !== ""
+
+          MouseArea {
+            id: artistMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              if (!root.service) return
+              var name = String(root.service.trackPrimaryArtist || root.service.trackArtist || "").trim()
+              if (name !== "") root.artistClicked(name)
+            }
+          }
         }
 
         PlainText {

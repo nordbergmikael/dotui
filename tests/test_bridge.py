@@ -203,6 +203,7 @@ class TestDotuiBridge(unittest.TestCase):
         norm = bridge.normalize_entity(raw)
         self.assertLessEqual(len(norm["title"]), bridge.MAX_TEXT_LEN)
         self.assertEqual(norm["artist"], "Artist 1, Artist 2")
+        self.assertEqual(norm["primaryArtist"], "Artist 1")
         self.assertEqual(norm["album"], "Album X")
         self.assertEqual(norm["artUrl"], "https://i.scdn.co/image/ok")
         self.assertEqual(norm["durationMs"], 210000)

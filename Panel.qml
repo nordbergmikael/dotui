@@ -299,6 +299,7 @@ Panel {
               bar: root.bar
               service: root.svc
               strings: strings
+              onArtistClicked: function(artistName) { browse.searchArtist(artistName) }
             }
 
             PanelSeparator {

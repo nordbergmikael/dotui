@@ -26,6 +26,7 @@ QtObject {
   property string trackUri: ""
   property string trackTitle: ""
   property string trackArtist: ""
+  property string trackPrimaryArtist: ""
   property string trackAlbum: ""
   property string trackArtUrl: ""
   property int durationMs: 0
@@ -627,6 +628,7 @@ QtObject {
       trackUri = String(d.trackUri || "")
       trackTitle = String(d.trackTitle || "")
       trackArtist = String(d.trackArtist || "")
+      trackPrimaryArtist = String(d.trackPrimaryArtist || d.trackArtist || "")
       trackAlbum = String(d.trackAlbum || "")
       trackArtUrl = String(d.trackArtUrl || "")
       durationMs = Math.max(0, Number(d.durationMs) || 0)

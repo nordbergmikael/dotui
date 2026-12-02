@@ -50,6 +50,21 @@ Column {
     }
   }
 
+  function searchArtist(artistName) {
+    var q = String(artistName || "").trim()
+    if (!q) return
+    if (service && service.detailKind !== "") service.closeDetail()
+    showPinForm = false
+    activeTab = "search"
+    searchTypeFilter = "artist"
+    cursorIndex = -1
+    searchInput.text = q
+    searchDebounce.stop()
+    if (service && webAuthed) {
+      service.searchSpotify(q, "artist", false)
+    }
+  }
+
   function stepBack() {
     if (pinUrlInput.activeFocus || pinNameInput.activeFocus) {
       pinUrlInput.focus = false
