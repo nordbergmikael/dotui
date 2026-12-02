@@ -8,11 +8,11 @@ import "components/Sanitize.js" as Sanitize
 
 Panel {
   id: root
-  moduleName: "nordbergmikael.dotui"
-  ipcTarget: "nordbergmikael.dotui"
+  moduleName: "io.github.nordbergmikael.dotui"
+  ipcTarget: "io.github.nordbergmikael.dotui"
   manageIpc: false
 
-  readonly property var svc: bar && bar.shell ? bar.shell.serviceFor("nordbergmikael.dotui") : null
+  readonly property var svc: bar && bar.shell ? bar.shell.serviceFor("io.github.nordbergmikael.dotui") : null
   readonly property bool vertical: !!(bar && bar.vertical)
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color barForeground: bar && bar.barForeground ? bar.barForeground : foreground

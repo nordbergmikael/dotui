@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PLUGIN_ID="nordbergmikael.dotui"
+PLUGIN_ID="io.github.nordbergmikael.dotui"
 TARGET_DIR="${HOME}/.config/omarchy/plugins/${PLUGIN_ID}"
 RESTART=0
 

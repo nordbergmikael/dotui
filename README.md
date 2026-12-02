@@ -1,4 +1,4 @@
-# DotUI (`nordbergmikael.dotui`)
+# DotUI (`io.github.nordbergmikael.dotui`)
 
 A native **Omarchy shell** plugin for Spotify playback control, library browsing, and real-time PipeWire audio visualization — built for speed, low CPU usage, and keyboard-first control.
 
@@ -40,7 +40,7 @@ That's it — no manual build step is required. On first playback, DotUI automat
 
 ```bash
 ./scripts/install-dev.sh --restart
-omarchy plugin enable nordbergmikael.dotui --section right
+omarchy plugin enable io.github.nordbergmikael.dotui --section right
 ```
 
 ---
@@ -126,19 +126,19 @@ Playback, queue, and controls work immediately with Soloist alone. To browse pla
 
 ### IPC & Hyprland Keybindings
 
-DotUI exposes `ShellIpc` on `nordbergmikael.dotui`:
+DotUI exposes `ShellIpc` on `io.github.nordbergmikael.dotui`:
 
 ```bash
-omarchy-shell nordbergmikael.dotui toggle
-omarchy-shell nordbergmikael.dotui playPause
-omarchy-shell nordbergmikael.dotui next
-omarchy-shell nordbergmikael.dotui prev
+omarchy-shell io.github.nordbergmikael.dotui toggle
+omarchy-shell io.github.nordbergmikael.dotui playPause
+omarchy-shell io.github.nordbergmikael.dotui next
+omarchy-shell io.github.nordbergmikael.dotui prev
 ```
 
 Example binding for `~/.config/hypr/bindings.lua`:
 
 ```lua
-o.bind("SUPER SHIFT, M", "exec, omarchy-shell nordbergmikael.dotui toggle")
+o.bind("SUPER SHIFT, M", "exec, omarchy-shell io.github.nordbergmikael.dotui toggle")
 ```
 
 ---
@@ -173,7 +173,7 @@ All settings can be configured in the Omarchy shell plugin settings UI or overri
 Remove the plugin from Omarchy shell:
 
 ```bash
-omarchy plugin remove nordbergmikael.dotui
+omarchy plugin remove io.github.nordbergmikael.dotui
 ```
 
 Optionally remove local DotUI config, tokens, pinned playlists, and cached visualizer binary:

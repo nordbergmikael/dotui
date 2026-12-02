@@ -1,6 +1,6 @@
 # DotUI — TODO (v1)
 
-Omarchy shell-plugin (`nordbergmikael.dotui`) för Spotify-uppspelning via lokal [Spotify Soloist](https://developer.spotify.com/documentation/soloist/reference) WebSocket och bläddring/sökning via Spotify Web API.
+Omarchy shell-plugin (`io.github.nordbergmikael.dotui`) för Spotify-uppspelning via lokal [Spotify Soloist](https://developer.spotify.com/documentation/soloist/reference) WebSocket och bläddring/sökning via Spotify Web API.
 
 ## Etapp 1 — Soloist WebSocket, bar-widget, Nu spelas & Kö
 
