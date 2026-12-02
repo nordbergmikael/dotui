@@ -20,6 +20,7 @@ A native **Omarchy shell** plugin for Spotify playback control, library browsing
 - Python 3 (standard library only)
 - PipeWire (for the optional real-time audio visualizer)
 - *Optional:* `gcc` (or `cc`), `pkg-config`, and PipeWire development headers (`libpipewire-0.3`) — used once to auto-compile the native C visualizer; falls back automatically to Python/`pw-cat` if unavailable.
+- No `sudo` or `pkexec` is required.
 
 ---
 
@@ -162,6 +163,30 @@ All settings can be configured in the Omarchy shell plugin settings UI or overri
 - Pinned playlists: `~/.config/dotui/pinned.json` (`0600`)
 - OAuth tokens: `~/.local/state/dotui/tokens.json` (`0600`, never stored in `shell.json`)
 - Auto-compiled C visualizer binary: `~/.cache/dotui/dotui-meter`
+
+---
+
+## Removal / Uninstall
+
+Remove the plugin from Omarchy shell:
+
+```bash
+omarchy plugin remove nordbergmikael.dotui
+```
+
+Optionally remove local DotUI config, tokens, pinned playlists, and cached visualizer binary:
+
+```bash
+rm -rf ~/.config/dotui ~/.local/state/dotui ~/.cache/dotui
+```
+
+If you also installed the optional Soloist user service and no longer need it:
+
+```bash
+systemctl --user disable --now soloist.service
+rm -f ~/.config/systemd/user/soloist.service
+systemctl --user daemon-reload
+```
 
 ---
 

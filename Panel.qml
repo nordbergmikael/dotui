@@ -13,7 +13,9 @@ Panel {
   manageIpc: false
 
   readonly property var svc: bar && bar.shell ? bar.shell.serviceFor("nordbergmikael.dotui") : null
+  readonly property bool vertical: !!(bar && bar.vertical)
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color barForeground: bar && bar.barForeground ? bar.barForeground : foreground
   readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property int volumeStep: Math.max(1, Math.min(20, Number(setting("volumeStep", 5)) || 5))
@@ -103,8 +105,11 @@ Panel {
   Component {
     id: miniEqComponent
     Item {
-      width: Style.bar.iconCanvas
-      height: Style.bar.iconCanvas
+      readonly property int canvasSize: root.vertical && root.bar && root.bar.barSize > 0
+        ? Math.min(Style.bar.iconCanvas, Math.max(16, root.bar.barSize - 4))
+        : Style.bar.iconCanvas
+      width: canvasSize
+      height: canvasSize
 
       Item {
         anchors.centerIn: parent

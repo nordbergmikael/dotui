@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "nordbergmikael.dotui",
   "name": "DotUI",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "author": "nordbergmikael",
   "license": "MIT",
   "description": "Spotify playback and library control powered by local Spotify Soloist WebSocket and Spotify Web API.",
