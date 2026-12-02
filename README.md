@@ -121,6 +121,7 @@ Playback, queue, and controls work immediately with Soloist alone. To browse pla
 | `n` / `p` | Next / previous track |
 | `s` | Toggle shuffle |
 | `r` | Cycle repeat (`off` → `context` → `track`) |
+| `f` | Like / unlike current track (save to Liked Songs) |
 | `v` | Toggle spectrum visualizer (`Bars` / `Off`) |
 | `a` | Activate Soloist as the active Connect device |
 | `+` / `-` | Volume up / down |
@@ -152,6 +153,7 @@ All settings can be configured in the Omarchy shell plugin settings UI or overri
 |---|---|---|
 | `visualizerMode` | `"bars"` | Panel audio visualizer (`"bars"` or `"off"`). |
 | `barVisualizer` | `true` | Live 4-bar mini-EQ in the top bar while playing. Set `false` for `0%` background CPU when the panel is closed. |
+| `barTrackPeek` | `true` | Briefly slide out track title & artist in the bar for 4.5s when a new song starts while the panel is closed. |
 | `ambientGlow` | `true` | Subtle blurred album-art glow behind Now Playing. |
 | `showAudioFormat` | `true` | Show live PipeWire sample rate & format pill beside the device name. |
 | `volumeStep` | `5` | Volume percentage change per scroll-wheel step (`1`–`20`). |

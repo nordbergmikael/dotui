@@ -172,6 +172,29 @@ class TestSpotifyApi(unittest.TestCase):
         with self.assertRaises(api.SpotifyApiError):
             client.get_playlist_items("../evil/path")
 
+    def test_library_saved_track_check_save_and_remove_2026_endpoints(self) -> None:
+        calls: list[tuple[str, str]] = []
+
+        def fake_req(method: str, url: str, _tok: str):
+            calls.append((method, url))
+            if method == "GET" and "/me/library/contains" in url:
+                return 200, {}, b"[true]"
+            return 204, {}, b""
+
+        client = api.SpotifyApiClient(FakeAuth(), http_request_fn=fake_req)  # type: ignore[arg-type]
+        uri = "spotify:track:2JRo0gjbX4GrCqBYdRohoo"
+        self.assertTrue(client.check_saved_track(uri))
+        client.save_track(uri)
+        client.remove_track(uri)
+
+        self.assertEqual([m for m, _ in calls], ["GET", "PUT", "DELETE"])
+        self.assertIn("/v1/me/library/contains?uris=spotify%3Atrack%3A2JRo0gjbX4GrCqBYdRohoo", calls[0][1])
+        self.assertIn("/v1/me/library?uris=spotify%3Atrack%3A2JRo0gjbX4GrCqBYdRohoo", calls[1][1])
+        self.assertIn("/v1/me/library?uris=spotify%3Atrack%3A2JRo0gjbX4GrCqBYdRohoo", calls[2][1])
+
+        with self.assertRaises(api.SpotifyApiError):
+            client.save_track("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")
+
 
 if __name__ == "__main__":
     unittest.main()

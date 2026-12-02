@@ -27,6 +27,8 @@ Column {
   readonly property string repeatMode: service ? String(service.repeatMode || "off") : "off"
   readonly property bool shuffleActive: !!(service && service.shuffle)
   readonly property bool repeatActive: repeatMode !== "off"
+  readonly property bool trackSaved: !!(service && service.trackSaved)
+  readonly property bool canLikeTrack: !!(hasTrack && service && service.webAuthenticated && String(service.trackUri || "").indexOf("spotify:track:") === 0)
   readonly property string vizMode: service ? String(service.visualizerMode || "bars") : "off"
   readonly property string artUrl: service && service.trackArtUrl ? String(service.trackArtUrl) : ""
 
@@ -107,14 +109,34 @@ Column {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(3)
 
-        PlainText {
+        Row {
+          id: titleRow
           width: parent.width
-          text: root.hasTrack ? root.service.trackTitle : (root.strings ? root.strings.t("player.nothingPlaying") : "Nothing playing")
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
-          elide: Text.ElideRight
+          spacing: Style.space(4)
+
+          PlainText {
+            width: parent.width - (likeBtn.visible ? likeBtn.implicitWidth + titleRow.spacing : 0)
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.hasTrack ? root.service.trackTitle : (root.strings ? root.strings.t("player.nothingPlaying") : "Nothing playing")
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+            elide: Text.ElideRight
+          }
+
+          Button {
+            id: likeBtn
+            visible: root.canLikeTrack
+            anchors.verticalCenter: parent.verticalCenter
+            iconText: root.trackSaved ? "󰋑" : "󰋕"
+            foreground: root.trackSaved ? Commons.Color.accent : root.dim
+            selected: root.trackSaved
+            tooltipText: root.strings ? root.strings.t(root.trackSaved ? "player.unlike" : "player.like") : ""
+            horizontalPadding: Style.space(4)
+            verticalPadding: Style.space(2)
+            onClicked: if (root.service) root.service.toggleTrackSaved()
+          }
         }
 
         PlainText {

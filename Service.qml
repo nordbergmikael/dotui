@@ -57,12 +57,19 @@ QtObject {
   // Visual / CPU-control settings
   property string visualizerMode: "bars"
   property bool barVisualizer: true
+  property bool barTrackPeek: true
   property bool ambientGlow: true
   property bool showAudioFormat: true
   property bool reduceMotion: false
   property bool _visualizerUserSet: false
   property bool _lastMeterEnabled: false
   property bool _lastMeterHighRate: false
+
+  // Current track saved (Liked Songs) state
+  property bool trackSaved: false
+  property bool trackSavedPending: false
+  property string _checkedSavedUri: ""
+  property int _latestSavedReq: 0
 
   // Spotify Web API auth state
   property bool webHasClientId: false
@@ -162,7 +169,10 @@ QtObject {
 
   function registerPanelOpen(isOpen) {
     openPanelCount = Math.max(0, openPanelCount + (isOpen ? 1 : -1))
-    if (isOpen) updateInterpolatedPosition()
+    if (isOpen) {
+      updateInterpolatedPosition()
+      checkCurrentTrackSaved()
+    }
     syncMeterState()
   }
 
@@ -229,6 +239,7 @@ QtObject {
       visualizerMode = (vm === "off") ? "off" : "bars"
     }
     if (settings.barVisualizer !== undefined) barVisualizer = !!settings.barVisualizer
+    if (settings.barTrackPeek !== undefined) barTrackPeek = !!settings.barTrackPeek
     if (settings.ambientGlow !== undefined) ambientGlow = !!settings.ambientGlow
     if (settings.showAudioFormat !== undefined) showAudioFormat = !!settings.showAudioFormat
     syncMeterState()
@@ -296,7 +307,38 @@ QtObject {
     searchAlbums = []
     searchPlaylists = []
     libraryItems = []
+    trackSaved = false
+    trackSavedPending = false
+    _checkedSavedUri = ""
     closeDetail()
+  }
+
+  function checkCurrentTrackSaved(force) {
+    if (!webAuthenticated || openPanelCount <= 0) return
+    var uri = String(trackUri || "").trim()
+    if (uri.indexOf("spotify:track:") !== 0) {
+      trackSaved = false
+      _checkedSavedUri = ""
+      return
+    }
+    if (!force && uri === _checkedSavedUri) return
+    _checkedSavedUri = uri
+    var reqId = nextReqId()
+    _latestSavedReq = reqId
+    sendCommand({ action: "web_check_saved", requestId: reqId, uri: uri })
+  }
+
+  function toggleTrackSaved() {
+    if (!webAuthenticated || trackSavedPending) return
+    var uri = String(trackUri || "").trim()
+    if (uri.indexOf("spotify:track:") !== 0) return
+    var nextSaved = !trackSaved
+    trackSaved = nextSaved
+    trackSavedPending = true
+    lastError = ""
+    var reqId = nextReqId()
+    _latestSavedReq = reqId
+    sendCommand({ action: "web_toggle_saved", requestId: reqId, uri: uri, saved: nextSaved })
   }
 
   // Spotify Web API browse calls
@@ -547,6 +589,26 @@ QtObject {
         detailHasMore = !!data.hasMore
         detailNextOffset = Number(data.nextOffset) || detailItems.length
       }
+      return
+    }
+
+    if (kind === "web_check_saved" && reqId === _latestSavedReq) {
+      if (!err && String(data.uri || "") === String(trackUri || "")) {
+        trackSaved = !!data.saved
+      }
+      return
+    }
+
+    if (kind === "web_toggle_saved" && reqId === _latestSavedReq) {
+      trackSavedPending = false
+      if (err) {
+        trackSaved = !trackSaved
+        lastError = err
+        return
+      }
+      if (String(data.uri || "") === String(trackUri || "")) {
+        trackSaved = !!data.saved
+      }
     }
   }
 
@@ -625,11 +687,17 @@ QtObject {
       deviceName = String(d.deviceName || "")
       playbackStatus = String(d.playbackStatus || "idle")
       if (playbackStatus === "playing") lastError = ""
+      var prevUri = trackUri
       trackUri = String(d.trackUri || "")
       trackTitle = String(d.trackTitle || "")
       trackArtist = String(d.trackArtist || "")
       trackPrimaryArtist = String(d.trackPrimaryArtist || d.trackArtist || "")
       trackAlbum = String(d.trackAlbum || "")
+      if (trackUri !== prevUri) {
+        trackSaved = false
+        _checkedSavedUri = ""
+        if (openPanelCount > 0 && webAuthenticated) checkCurrentTrackSaved()
+      }
       trackArtUrl = String(d.trackArtUrl || "")
       durationMs = Math.max(0, Number(d.durationMs) || 0)
       contextUri = String(d.contextUri || "")

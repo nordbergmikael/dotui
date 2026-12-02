@@ -26,6 +26,7 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_TEXT_LEN = 300
 MAX_URL_LEN = 1024
 SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
+SPOTIFY_TRACK_URI_RE = re.compile(r"^spotify:track:[A-Za-z0-9]{10,40}$")
 VALID_SEARCH_TYPES = ("track", "artist", "album", "playlist")
 
 
@@ -78,6 +79,13 @@ def _validate_id(entity_id: Any) -> str:
     s = str(entity_id or "").strip()
     if not SPOTIFY_ID_RE.match(s):
         raise SpotifyApiError("Invalid Spotify ID")
+    return s
+
+
+def _validate_track_uri(track_uri: Any) -> str:
+    s = str(track_uri or "").strip()
+    if not SPOTIFY_TRACK_URI_RE.match(s):
+        raise SpotifyApiError("Invalid Spotify track URI")
     return s
 
 
@@ -189,17 +197,22 @@ class _SpotifyKeepAliveTransport:
         with self._lock:
             self._close_locked()
 
-    def get(self, url: str, access_token: str) -> tuple[int, dict[str, str], bytes]:
+    def request(self, method: str, url: str, access_token: str) -> tuple[int, dict[str, str], bytes]:
         if not url.startswith(API_BASE + "/"):
             raise SpotifyApiError("Refusing non-Spotify API URL")
+        verb = method.upper()
+        if verb not in ("GET", "PUT", "DELETE"):
+            raise SpotifyApiError("Unsupported HTTP method")
         parsed = urlparse(url)
         target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
-            "User-Agent": "DotUI/0.1",
+            "User-Agent": "DotUI/1.0",
             "Connection": "keep-alive",
         }
+        if verb in ("PUT", "DELETE"):
+            headers["Content-Length"] = "0"
         with self._lock:
             for attempt in range(2):
                 if self._conn is None:
@@ -210,7 +223,7 @@ class _SpotifyKeepAliveTransport:
                         context=self._ssl_ctx,
                     )
                 try:
-                    self._conn.request("GET", target, headers=headers)
+                    self._conn.request(verb, target, headers=headers)
                     resp = self._conn.getresponse()
                     raw = resp.read(MAX_RESPONSE_BYTES + 1)
                     if len(raw) > MAX_RESPONSE_BYTES:
@@ -235,18 +248,27 @@ class _SpotifyKeepAliveTransport:
                     raise SpotifyApiError(f"Network error: {exc}") from exc
         raise SpotifyApiError("Network error: request failed")
 
+    def get(self, url: str, access_token: str) -> tuple[int, dict[str, str], bytes]:
+        return self.request("GET", url, access_token)
+
 
 class SpotifyApiClient:
-    """Read-only Spotify Web API client backed by SpotifyAuthManager."""
+    """Spotify Web API client backed by SpotifyAuthManager."""
 
     def __init__(
         self,
         auth: SpotifyAuthManager,
         http_fn: Callable[[str, str], tuple[int, dict[str, str], bytes]] | None = None,
+        http_request_fn: Callable[[str, str, str], tuple[int, dict[str, str], bytes]] | None = None,
     ) -> None:
         self._auth = auth
-        self._transport = _SpotifyKeepAliveTransport() if http_fn is None else None
-        self._http_get = http_fn or self._transport.get  # type: ignore[union-attr]
+        self._transport = _SpotifyKeepAliveTransport() if (http_fn is None and http_request_fn is None) else None
+        if http_request_fn is not None:
+            self._http_request = http_request_fn
+        elif http_fn is not None:
+            self._http_request = lambda _method, url, token: http_fn(url, token)
+        else:
+            self._http_request = self._transport.request  # type: ignore[union-attr]
         self._user_id: str | None = None
 
     def close(self) -> None:
@@ -264,7 +286,13 @@ class SpotifyApiClient:
         except SpotifyApiError:
             return ""
 
-    def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any] | None = None,
+        allow_empty: bool = False,
+    ) -> Any:
         query = f"?{urlencode(params)}" if params else ""
         url = f"{API_BASE}{path}{query}"
         prev_token = ""
@@ -279,7 +307,7 @@ class SpotifyApiClient:
                 raise SpotifyApiError(str(exc)) from exc
 
             prev_token = token
-            status, headers, raw = self._http_get(url, token)
+            status, headers, raw = self._http_request(method, url, token)
             if status == 401 and attempt == 0:
                 continue
             if status == 429:
@@ -301,15 +329,36 @@ class SpotifyApiClient:
                     pass
                 raise SpotifyApiError(msg)
 
+            if allow_empty and (status == 204 or not raw.strip()):
+                return None
+
             try:
-                parsed = json.loads(raw.decode("utf-8"))
+                return json.loads(raw.decode("utf-8"))
             except json.JSONDecodeError as exc:
                 raise SpotifyApiError("Invalid JSON from Spotify API") from exc
-            if not isinstance(parsed, dict):
-                raise SpotifyApiError("Unexpected Spotify API payload")
-            return parsed
 
         raise SpotifyApiError("Spotify authentication failed")
+
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        parsed = self._request("GET", path, params=params, allow_empty=False)
+        if not isinstance(parsed, dict):
+            raise SpotifyApiError("Unexpected Spotify API payload")
+        return parsed
+
+    def check_saved_track(self, track_uri: str) -> bool:
+        uri = _validate_track_uri(track_uri)
+        parsed = self._request("GET", "/me/library/contains", params={"uris": uri}, allow_empty=False)
+        if isinstance(parsed, list) and len(parsed) > 0:
+            return bool(parsed[0])
+        return False
+
+    def save_track(self, track_uri: str) -> None:
+        uri = _validate_track_uri(track_uri)
+        self._request("PUT", "/me/library", params={"uris": uri}, allow_empty=True)
+
+    def remove_track(self, track_uri: str) -> None:
+        uri = _validate_track_uri(track_uri)
+        self._request("DELETE", "/me/library", params={"uris": uri}, allow_empty=True)
 
     def get_playlists(self, limit: int = 20, offset: int = 0) -> dict[str, Any]:
         lim = max(1, min(50, int(limit)))

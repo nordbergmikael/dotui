@@ -32,6 +32,7 @@ SCOPES = (
     "playlist-read-private "
     "playlist-read-collaborative "
     "user-library-read "
+    "user-library-modify "
     "user-follow-read "
     "user-read-recently-played"
 )
@@ -243,11 +244,13 @@ class SpotifyAuthManager:
         with self._lock:
             cid = self._override_client_id or self._saved_client_id
             authenticated = bool(self._tokens.get("access_token") or self._tokens.get("refresh_token"))
+            has_lib_modify = "user-library-modify" in str(self._tokens.get("scope") or "").split()
             return {
                 "hasClientId": bool(cid),
                 "clientId": cid,
                 "redirectPort": self._redirect_port,
                 "redirectUri": f"http://127.0.0.1:{self._redirect_port}/callback",
+                "hasLibraryModify": has_lib_modify,
                 "authenticated": authenticated,
                 "authorizing": self._authorizing,
                 "error": self._error,

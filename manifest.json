@@ -33,6 +33,7 @@
       "volumeStep": 5,
       "visualizerMode": "bars",
       "barVisualizer": true,
+      "barTrackPeek": true,
       "ambientGlow": true,
       "showAudioFormat": true
     },
@@ -95,6 +96,13 @@
         "label": "Bar mini-EQ icon",
         "defaultValue": true,
         "description": "Show live 4-bar equalizer in the bar while playing. Turn off for 0% background CPU when panel is closed."
+      },
+      {
+        "key": "barTrackPeek",
+        "type": "boolean",
+        "label": "Bar track peek on song change",
+        "defaultValue": true,
+        "description": "Briefly slide out the track title and artist in the bar when a new track starts while the panel is closed."
       },
       {
         "key": "ambientGlow",

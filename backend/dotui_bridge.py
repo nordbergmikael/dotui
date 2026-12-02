@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 
 from audio_meter import PipeWireAudioMeter
 from pinned_playlists import PinnedPlaylistsStore, parse_playlist_input
-from spotify_api import SpotifyApiClient, SpotifyApiError
+from spotify_api import SpotifyApiClient, SpotifyApiError, SpotifyForbiddenError
 from spotify_auth import SpotifyAuthError, SpotifyAuthManager
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -814,6 +814,8 @@ class DotuiBridge:
             "web_library",
             "web_artist_detail",
             "web_album_tracks",
+            "web_check_saved",
+            "web_toggle_saved",
         ):
             self._web_pool.submit(self._run_web_api_action, action, msg)
             return
@@ -854,6 +856,20 @@ class DotuiBridge:
                     limit=50,
                     offset=int(msg.get("offset") or 0),
                 )
+            elif action == "web_check_saved":
+                uri = str(msg.get("uri") or "").strip()
+                data = {"uri": uri, "saved": self._api.check_saved_track(uri)}
+            elif action == "web_toggle_saved":
+                uri = str(msg.get("uri") or "").strip()
+                want_saved = bool(msg.get("saved", True))
+                try:
+                    if want_saved:
+                        self._api.save_track(uri)
+                    else:
+                        self._api.remove_track(uri)
+                except SpotifyForbiddenError as exc:
+                    raise SpotifyApiError("Sign out and sign in again to enable liking tracks") from exc
+                data = {"uri": uri, "saved": want_saved}
             else:
                 return
             self.emit({"event": "web_result", "requestId": req_id, "kind": action, "data": data, "error": ""})

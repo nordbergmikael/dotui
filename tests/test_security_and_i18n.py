@@ -93,7 +93,7 @@ console.log("SANITIZE_OK");
     def test_panel_tooltip_sanitized_and_vertical_bar_compatible(self) -> None:
         panel_src = (ROOT / "Panel.qml").read_text(encoding="utf-8")
         self.assertIn("Sanitize.plainText(", panel_src)
-        self.assertIn("implicitWidth: barButton.implicitWidth", panel_src)
+        self.assertIn("implicitWidth: barRow.implicitWidth", panel_src)
         self.assertIn("implicitHeight: barButton.implicitHeight", panel_src)
         self.assertIn("Component.onDestruction:", panel_src)
 

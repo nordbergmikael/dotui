@@ -25,8 +25,52 @@ Panel {
   readonly property bool isPlaying: !!(svc && svc.isPlaying)
   readonly property bool isReady: isConnected && isLoggedIn
 
-  implicitWidth: barButton.implicitWidth
+  implicitWidth: barRow.implicitWidth
   implicitHeight: barButton.implicitHeight
+
+  property bool peekVisible: false
+  property string peekLabel: ""
+  property string _lastPeekUri: ""
+  property bool _peekInitialized: false
+
+  function maybeTriggerPeek() {
+    if (!svc) return
+    var uri = String(svc.trackUri || "")
+    var title = String(svc.trackTitle || "")
+    if (!svc.isPlaying) {
+      peekVisible = false
+      peekTimer.stop()
+      return
+    }
+    if (uri === "" || title === "") return
+    if (!_peekInitialized) {
+      _lastPeekUri = uri
+      _peekInitialized = true
+      return
+    }
+    if (uri === _lastPeekUri) return
+    _lastPeekUri = uri
+    if (svc.barTrackPeek && !root.opened && !root.vertical && !Style.reduceMotion) {
+      var artist = String(svc.trackArtist || "")
+      peekLabel = Sanitize.plainText(artist !== "" ? (title + " — " + artist) : title, 80)
+      peekVisible = true
+      peekTimer.restart()
+    }
+  }
+
+  Timer {
+    id: peekTimer
+    interval: 4500
+    repeat: false
+    onTriggered: root.peekVisible = false
+  }
+
+  Connections {
+    target: root.svc
+    function onTrackUriChanged() { root.maybeTriggerPeek() }
+    function onTrackTitleChanged() { root.maybeTriggerPeek() }
+    function onIsPlayingChanged() { root.maybeTriggerPeek() }
+  }
 
   Commons.Translations {
     id: strings
@@ -59,6 +103,8 @@ Panel {
       svc.registerPanelOpen(root.opened)
     }
     if (root.opened) {
+      peekVisible = false
+      peekTimer.stop()
       if (svc && isReady) svc.refreshQueue()
       Qt.callLater(function() {
         if (panel.loadedContent && panel.loadedContent.browseView) {
@@ -144,29 +190,64 @@ Panel {
     }
   }
 
-  BarIconButton {
-    id: barButton
-    bar: root.bar
-    text: "󰓇"
-    iconComponent: (root.isPlaying && root.svc && root.svc.barVisualizer && !Style.reduceMotion) ? miniEqComponent : null
-    active: root.isPlaying
-    activeColor: Commons.Color.accent
-    dimmed: !root.isReady
-    tooltipText: root.barTooltip
+  Row {
+    id: barRow
+    spacing: 0
 
-    onPressed: function(button) {
-      if (button === Qt.LeftButton) {
-        root.toggle()
-      } else if (button === Qt.RightButton) {
-        if (root.svc && root.isReady) root.svc.playPause()
-      } else if (button === Qt.MiddleButton) {
-        if (root.svc && root.isReady) root.svc.next()
+    BarIconButton {
+      id: barButton
+      bar: root.bar
+      text: "󰓇"
+      iconComponent: (root.isPlaying && root.svc && root.svc.barVisualizer && !Style.reduceMotion) ? miniEqComponent : null
+      active: root.isPlaying
+      activeColor: Commons.Color.accent
+      dimmed: !root.isReady
+      tooltipText: root.barTooltip
+
+      onPressed: function(button) {
+        if (button === Qt.LeftButton) {
+          root.toggle()
+        } else if (button === Qt.RightButton) {
+          if (root.svc && root.isReady) root.svc.playPause()
+        } else if (button === Qt.MiddleButton) {
+          if (root.svc && root.isReady) root.svc.next()
+        }
+      }
+
+      onWheelMoved: function(delta) {
+        if (!root.svc || !root.isReady) return
+        root.svc.adjustVolume((delta > 0 ? 1 : -1) * root.volumeStep)
       }
     }
 
-    onWheelMoved: function(delta) {
-      if (!root.svc || !root.isReady) return
-      root.svc.adjustVolume((delta > 0 ? 1 : -1) * root.volumeStep)
+    Item {
+      id: peekBox
+      clip: true
+      visible: !root.vertical && width > 0.5
+      height: barButton.implicitHeight
+      width: root.peekVisible ? Math.min(Style.space(220), peekText.implicitWidth + Style.space(10)) : 0
+
+      Behavior on width {
+        NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
+      }
+
+      Components.PlainText {
+        id: peekText
+        anchors.verticalCenter: parent.verticalCenter
+        x: Style.space(4)
+        width: Math.min(implicitWidth, Style.space(210))
+        text: root.peekLabel
+        color: root.barForeground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        elide: Text.ElideRight
+      }
+
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.toggle()
+      }
     }
   }
 
@@ -244,6 +325,7 @@ Panel {
             else if (ch === "p") root.svc.prev()
             else if (ch === "s") root.svc.toggleShuffle()
             else if (ch === "r") root.svc.cycleRepeat()
+            else if (ch === "f") root.svc.toggleTrackSaved()
             else if (ch === "v") root.svc.cycleVisualizerMode()
             else if (ch === "a" && !root.svc.isActiveDevice) root.svc.activate()
             else if (ch === "+" || ch === "=") root.svc.adjustVolume(root.volumeStep)
@@ -285,6 +367,7 @@ Panel {
                 Components.PlainText { text: strings.t("help.search"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.skip"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.shuffleRepeat"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Components.PlainText { text: strings.t("help.like"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.visualizer"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Components.PlainText { text: strings.t("help.volume"); color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
               }
