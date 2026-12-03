@@ -19,6 +19,7 @@ BorderSurface {
   property bool playing: false
   property bool playbackActive: false
   property bool hasCursor: false
+  property bool queued: false
   property bool showQueueButton: false
   property string queueTooltip: ""
   property bool showSecondaryButton: false
@@ -161,9 +162,10 @@ BorderSurface {
       id: queueBtn
       visible: root.showQueueButton
       anchors.verticalCenter: parent.verticalCenter
-      iconText: root.actionIcon
+      iconText: root.queued ? "󰄬" : root.actionIcon
+      selected: root.queued
       tooltipText: root.queueTooltip
-      foreground: root.foreground
+      foreground: root.queued ? Commons.Color.accent : root.foreground
       horizontalPadding: Style.space(4)
       verticalPadding: Style.space(2)
       onClicked: root.queueRequested()

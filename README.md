@@ -60,10 +60,10 @@ DotUI connects automatically to a local Soloist instance on `127.0.0.1` by readi
    ```bash
    soloist --device-name "Omarchy" --ws 127.0.0.1:0
    ```
-   Or install the included systemd user service so Soloist starts automatically on login:
+   Or install the included systemd user service so Soloist starts automatically on login (use `./systemd/soloist.service` if installing from a local git clone):
    ```bash
    mkdir -p ~/.config/systemd/user
-   cp systemd/soloist.service ~/.config/systemd/user/soloist.service
+   cp ~/.config/omarchy/plugins/io.github.nordbergmikael.dotui/systemd/soloist.service ~/.config/systemd/user/soloist.service
    systemctl --user daemon-reload
    systemctl --user enable --now soloist.service
    ```

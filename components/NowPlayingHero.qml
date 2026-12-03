@@ -403,26 +403,26 @@ Column {
     width: parent.width
     spacing: Style.space(6)
 
-    PlainText {
+    Button {
       id: volIcon
       anchors.verticalCenter: parent.verticalCenter
-      text: root.volume === 0 ? "󰝟" : (root.volume < 45 ? "󰖀" : "󰕾")
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.body
-      width: Style.space(18)
-      horizontalAlignment: Text.AlignHCenter
+      iconText: root.volume === 0 ? "󰝟" : (root.volume < 45 ? "󰖀" : "󰕾")
+      foreground: root.volume === 0 ? (root.bar ? root.bar.urgent : Commons.Color.urgent) : root.dim
+      tooltipText: root.strings ? root.strings.t(root.volume === 0 ? "player.unmute" : "player.mute") : ""
+      horizontalPadding: Style.space(4)
+      verticalPadding: Style.space(2)
+      onClicked: if (root.service) root.service.toggleMute()
     }
 
     PanelSlider {
       id: volSlider
       anchors.verticalCenter: parent.verticalCenter
-      width: Math.max(Style.space(60), volRow.width - volIcon.width - volPct.width - vizBtn.width - volRow.spacing * 3)
+      width: Math.max(Style.space(60), volRow.width - volIcon.implicitWidth - volPct.width - vizBtn.width - volRow.spacing * 3)
       bar: root.bar
       minimum: 0
       maximum: 100
       integer: true
-      step: 5
+      step: root.service ? root.service.volumeStep : 5
       value: root.volume
       onReleased: function(val) {
         if (root.service) root.service.setVolume(Math.round(val))

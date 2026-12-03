@@ -49,9 +49,11 @@ QtObject {
   property int positionMs: 0
 
   property int volume: 40
+  property int _preMuteVolume: 40
   property bool shuffle: false
   property string repeatMode: "off"
   property var queueItems: []
+  property string lastQueuedUri: ""
   property string lastError: ""
 
   // Real-time PipeWire audio meter & format state
@@ -73,6 +75,7 @@ QtObject {
   property bool reduceMotion: false
   property var _savedPrefs: ({})
   property var _lastShellSettings: ({})
+  property bool _hasShellSettings: false
   property bool _lastMeterEnabled: false
   property bool _lastMeterHighRate: false
 
@@ -188,8 +191,17 @@ QtObject {
     if (isOpen) {
       updateInterpolatedPosition()
       checkCurrentTrackSaved()
+    } else if (openPanelCount === 0) {
+      setLastError("")
     }
     syncMeterState()
+  }
+
+  function setLastError(msg) {
+    var text = String(msg || "")
+    lastError = text
+    if (text !== "") errorClearTimer.restart()
+    else errorClearTimer.stop()
   }
 
   function setReduceMotion(reduced) {
@@ -283,7 +295,35 @@ QtObject {
       })
     }
 
-    _lastShellSettings = settings
+    var prefKeys = ["visualizerMode", "barVisualizer", "barTrackPeek", "ambientGlow", "showAudioFormat", "volumeStep", "pauseOnLock"]
+    if (_hasShellSettings) {
+      var prevS = _lastShellSettings || ({})
+      var patch = ({})
+      var hasPatch = false
+      for (var i = 0; i < prefKeys.length; i++) {
+        var pk = prefKeys[i]
+        if (settings[pk] !== undefined && settings[pk] !== prevS[pk]) {
+          patch[pk] = settings[pk]
+          hasPatch = true
+        }
+      }
+      if (hasPatch) {
+        var merged = ({})
+        var curP = _savedPrefs || ({})
+        for (var ek in curP) merged[ek] = curP[ek]
+        for (var nk in patch) merged[nk] = patch[nk]
+        _savedPrefs = merged
+        sendCommand({ action: "save_prefs", prefs: patch })
+      }
+    }
+
+    var snapS = ({})
+    for (var j = 0; j < prefKeys.length; j++) {
+      var sk = prefKeys[j]
+      if (settings[sk] !== undefined) snapS[sk] = settings[sk]
+    }
+    _lastShellSettings = snapS
+    _hasShellSettings = true
     applyEffectivePrefs()
   }
 
@@ -326,21 +366,40 @@ QtObject {
     if (d === 0) return
     setVolume(volume + d)
   }
+  function toggleMute() {
+    if (volume > 0) {
+      _preMuteVolume = volume
+      setVolume(0)
+    } else {
+      setVolume(_preMuteVolume > 0 ? _preMuteVolume : 40)
+    }
+  }
   function toggleShuffle() { sendCommand({ action: "set_shuffle", enabled: !shuffle }) }
   function setRepeat(mode) { sendCommand({ action: "set_repeat", mode: String(mode || "off") }) }
   function cycleRepeat() { sendCommand({ action: "cycle_repeat" }) }
   function addToQueue(uri) {
-    if (uri && String(uri).trim() !== "") sendCommand({ action: "add_to_queue", uri: String(uri).trim() })
+    var clean = String(uri || "").trim()
+    if (clean === "") return
+    lastQueuedUri = clean
+    queueFeedbackTimer.restart()
+    sendCommand({ action: "add_to_queue", uri: clean })
   }
   function activate() { sendCommand({ action: "activate" }) }
   function deactivate() { sendCommand({ action: "deactivate" }) }
   function refreshQueue() { sendCommand({ action: "get_queue", limit: 20 }) }
   function reconnect() { sendCommand({ action: "reconnect" }) }
   function openSoloistDownloads() { sendCommand({ action: "open_soloist_downloads" }) }
+  function copyText(text) {
+    var s = String(text || "")
+    if (s !== "") sendCommand({ action: "copy_text", text: s })
+  }
 
   // Spotify Web API auth controls
   function saveClientId(id) { sendCommand({ action: "web_set_client_id", clientId: String(id || "").trim() }) }
-  function startWebLogin() { sendCommand({ action: "web_login" }) }
+  function startWebLogin(clientId) {
+    var cid = String(clientId || "").trim()
+    sendCommand({ action: "web_login", clientId: cid })
+  }
   function cancelWebLogin() { sendCommand({ action: "web_cancel_login" }) }
   function logoutWeb() {
     sendCommand({ action: "web_logout" })
@@ -378,7 +437,7 @@ QtObject {
     var nextSaved = !trackSaved
     trackSaved = nextSaved
     trackSavedPending = true
-    lastError = ""
+    setLastError("")
     var reqId = nextReqId()
     _latestSavedReq = reqId
     sendCommand({ action: "web_toggle_saved", requestId: reqId, uri: uri, saved: nextSaved })
@@ -646,7 +705,7 @@ QtObject {
       trackSavedPending = false
       if (err) {
         trackSaved = !trackSaved
-        lastError = err
+        setLastError(err)
         return
       }
       if (String(data.uri || "") === String(trackUri || "")) {
@@ -670,7 +729,7 @@ QtObject {
       connectionState = String(msg.connection || "disconnected")
       connectionReason = String(msg.reason || "")
       endpoint = String(msg.endpoint || "")
-      if (connectionState === "connected") lastError = ""
+      if (connectionState === "connected") setLastError("")
       if (connectionState === "disconnected") audioFormatLabel = ""
       return
     }
@@ -691,7 +750,7 @@ QtObject {
     }
 
     if (msg.event === "command_error") {
-      lastError = String(msg.message || "")
+      setLastError(String(msg.message || ""))
       return
     }
 
@@ -746,7 +805,7 @@ QtObject {
       isActiveDevice = !!d.isActiveDevice
       deviceName = String(d.deviceName || "")
       playbackStatus = String(d.playbackStatus || "idle")
-      if (playbackStatus === "playing") lastError = ""
+      if (playbackStatus === "playing") setLastError("")
       var prevUri = trackUri
       trackUri = String(d.trackUri || "")
       trackTitle = String(d.trackTitle || "")
@@ -841,9 +900,23 @@ QtObject {
     onTriggered: root.updateInterpolatedPosition()
   }
 
+  property Timer queueFeedbackTimer: Timer {
+    interval: 1100
+    repeat: false
+    onTriggered: root.lastQueuedUri = ""
+  }
+
+  property Timer errorClearTimer: Timer {
+    interval: 6000
+    repeat: false
+    onTriggered: root.lastError = ""
+  }
+
   Component.onDestruction: {
     restartTimer.stop()
     positionTimer.stop()
+    queueFeedbackTimer.stop()
+    errorClearTimer.stop()
     bridgeProcess.running = false
   }
 }

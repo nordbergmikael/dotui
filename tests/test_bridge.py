@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import socket
 import struct
 import sys
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
@@ -383,6 +385,51 @@ class TestDotuiBridge(unittest.TestCase):
             {"name": "DP-1", "solitaryBlockedBy": ["WINDOWED"]},
             {"name": "DP-2", "solitaryBlockedBy": ["LOCK"]},
         ]))
+
+    def test_discover_endpoint_falls_back_to_xdg_state_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_home = Path(tmp) / "data"
+            state_home = Path(tmp) / "state"
+            state_soloist = state_home / "soloist"
+            state_soloist.mkdir(parents=True)
+            (state_soloist / "ws.addr").write_text("127.0.0.1\n", encoding="utf-8")
+            (state_soloist / "ws.port").write_text("9456\n", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data_home), "XDG_STATE_HOME": str(state_home)}):
+                self.assertEqual(
+                    bridge.discover_ws_endpoint(),
+                    ("127.0.0.1", 9456, str(state_soloist)),
+                )
+
+                # Prefer XDG_DATA_HOME/soloist when both exist
+                data_soloist = data_home / "soloist"
+                data_soloist.mkdir(parents=True)
+                (data_soloist / "ws.addr").write_text("127.0.0.1\n", encoding="utf-8")
+                (data_soloist / "ws.port").write_text("9111\n", encoding="utf-8")
+                self.assertEqual(
+                    bridge.discover_ws_endpoint(),
+                    ("127.0.0.1", 9111, str(data_soloist)),
+                )
+
+    def test_web_login_with_invalid_client_id_preserves_validation_error(self) -> None:
+        events: list[dict] = []
+        b = bridge.DotuiBridge(emit=events.append)
+        with mock.patch.object(b._auth, "start_login") as start_mock:
+            b.handle_action({"action": "web_login", "clientId": "bad id!"})
+            start_mock.assert_not_called()
+        auth_events = [e for e in events if e.get("event") == "web_auth"]
+        self.assertTrue(auth_events)
+        self.assertIn("Invalid Spotify Client ID", auth_events[-1]["data"]["error"])
+
+    def test_copy_to_clipboard_validation_and_invocation(self) -> None:
+        self.assertFalse(bridge.copy_to_clipboard(""))
+        self.assertFalse(bridge.copy_to_clipboard("x" * 2049))
+        with mock.patch("dotui_bridge.shutil.which", return_value="/usr/bin/wl-copy"):
+            with mock.patch("dotui_bridge.subprocess.Popen") as popen_mock:
+                self.assertTrue(bridge.copy_to_clipboard("http://127.0.0.1:8888/callback"))
+                popen_mock.assert_called_once()
+                args = popen_mock.call_args.args[0]
+                self.assertEqual(args, ["/usr/bin/wl-copy", "--", "http://127.0.0.1:8888/callback"])
 
 
 if __name__ == "__main__":

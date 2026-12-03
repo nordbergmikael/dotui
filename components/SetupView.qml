@@ -10,6 +10,8 @@ Column {
   property var service: null
   property var strings: null
 
+  property bool cmdCopied: false
+  readonly property string localCommand: "soloist --device-name \"Omarchy\" --ws 127.0.0.1:0"
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.4)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -59,10 +61,17 @@ Column {
         : (root.strings ? root.strings.t("setup.disconnectedBody") : ""))
   }
 
+  Timer {
+    id: cmdCopyTimer
+    interval: 1500
+    repeat: false
+    onTriggered: root.cmdCopied = false
+  }
+
   BorderSurface {
     visible: !root.connected && !root.isExpired
     width: parent.width
-    implicitHeight: cmdCol.implicitHeight + Style.space(16)
+    implicitHeight: Math.max(cmdCol.implicitHeight, copyCmdBtn.implicitHeight) + Style.space(16)
     radius: Style.spacing.labelGap
     color: Style.normalFillFor(root.foreground, Commons.Color.accent)
     borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
@@ -70,9 +79,10 @@ Column {
     Column {
       id: cmdCol
       anchors.left: parent.left
-      anchors.right: parent.right
+      anchors.right: copyCmdBtn.left
       anchors.verticalCenter: parent.verticalCenter
-      anchors.margins: Style.space(8)
+      anchors.leftMargin: Style.space(8)
+      anchors.rightMargin: Style.space(6)
       spacing: Style.space(4)
 
       PlainText {
@@ -86,10 +96,27 @@ Column {
       PlainText {
         width: parent.width
         wrapMode: Text.WrapAnywhere
-        text: "soloist --device-name \"Omarchy\" --ws 127.0.0.1:0"
+        text: root.localCommand
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
+      }
+    }
+
+    Button {
+      id: copyCmdBtn
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(6)
+      anchors.verticalCenter: parent.verticalCenter
+      iconText: root.cmdCopied ? "󰄬" : "󰆏"
+      foreground: root.cmdCopied ? Commons.Color.accent : root.dim
+      tooltipText: root.strings ? root.strings.t(root.cmdCopied ? "common.copied" : "common.copy") : ""
+      horizontalPadding: Style.space(4)
+      verticalPadding: Style.space(2)
+      onClicked: {
+        if (root.service) root.service.copyText(root.localCommand)
+        root.cmdCopied = true
+        cmdCopyTimer.restart()
       }
     }
   }

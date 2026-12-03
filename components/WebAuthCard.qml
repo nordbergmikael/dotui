@@ -10,6 +10,9 @@ Column {
   property var service: null
   property var strings: null
 
+  signal focusPanelRequested()
+
+  property bool uriCopied: false
   readonly property bool inputFocused: clientIdInput.activeFocus
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.4)
@@ -52,9 +55,16 @@ Column {
     font.pixelSize: Style.font.bodySmall
   }
 
+  Timer {
+    id: uriCopyTimer
+    interval: 1500
+    repeat: false
+    onTriggered: root.uriCopied = false
+  }
+
   BorderSurface {
     width: parent.width
-    implicitHeight: uriCol.implicitHeight + Style.space(12)
+    implicitHeight: Math.max(uriCol.implicitHeight, copyUriBtn.implicitHeight) + Style.space(12)
     radius: Style.spacing.labelGap
     color: Style.normalFillFor(root.foreground, Commons.Color.accent)
     borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
@@ -62,9 +72,10 @@ Column {
     Column {
       id: uriCol
       anchors.left: parent.left
-      anchors.right: parent.right
+      anchors.right: copyUriBtn.left
       anchors.verticalCenter: parent.verticalCenter
-      anchors.margins: Style.space(6)
+      anchors.leftMargin: Style.space(6)
+      anchors.rightMargin: Style.space(6)
       spacing: Style.space(2)
 
       PlainText {
@@ -84,6 +95,24 @@ Column {
         font.pixelSize: Style.font.caption
       }
     }
+
+    Button {
+      id: copyUriBtn
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(6)
+      anchors.verticalCenter: parent.verticalCenter
+      iconText: root.uriCopied ? "󰄬" : "󰆏"
+      foreground: root.uriCopied ? Commons.Color.accent : root.dim
+      tooltipText: root.strings ? root.strings.t(root.uriCopied ? "common.copied" : "common.copy") : ""
+      horizontalPadding: Style.space(4)
+      verticalPadding: Style.space(2)
+      onClicked: {
+        var uri = root.service && root.service.webRedirectUri ? String(root.service.webRedirectUri) : "http://127.0.0.1:8888/callback"
+        if (root.service) root.service.copyText(uri)
+        root.uriCopied = true
+        uriCopyTimer.restart()
+      }
+    }
   }
 
   Row {
@@ -100,8 +129,12 @@ Column {
       onAccepted: {
         if (root.service) root.service.saveClientId(text)
         focus = false
+        root.focusPanelRequested()
       }
-      Keys.onEscapePressed: focus = false
+      Keys.onEscapePressed: {
+        focus = false
+        root.focusPanelRequested()
+      }
     }
 
     Button {
@@ -114,6 +147,7 @@ Column {
       onClicked: {
         if (root.service) root.service.saveClientId(clientIdInput.text)
         clientIdInput.focus = false
+        root.focusPanelRequested()
       }
     }
   }
@@ -152,12 +186,9 @@ Column {
       fontFamily: root.fontFamily
       onClicked: {
         if (!root.service) return
-        var typed = clientIdInput.text.trim()
-        if (typed !== "" && typed !== String(root.service.webClientId || "")) {
-          root.service.saveClientId(typed)
-        }
         clientIdInput.focus = false
-        root.service.startWebLogin()
+        root.focusPanelRequested()
+        root.service.startWebLogin(clientIdInput.text)
       }
     }
   }

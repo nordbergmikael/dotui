@@ -280,10 +280,12 @@ Panel {
           onCloseRequested: {
             if (panelRoot.showHelp) {
               panelRoot.showHelp = false
+              Qt.callLater(function() { catcher.forceActiveFocus() })
               return
             }
             if (panelRoot.showSettings) {
               panelRoot.showSettings = false
+              Qt.callLater(function() { catcher.forceActiveFocus() })
               return
             }
             if (browse.stepBack()) {
@@ -446,7 +448,10 @@ Panel {
               bar: root.bar
               service: root.svc
               strings: strings
-              onCloseRequested: panelRoot.showSettings = false
+              onCloseRequested: {
+                panelRoot.showSettings = false
+                Qt.callLater(function() { catcher.forceActiveFocus() })
+              }
               onHelpRequested: {
                 panelRoot.showSettings = false
                 panelRoot.showHelp = true
@@ -487,6 +492,7 @@ Panel {
               bar: root.bar
               service: root.svc
               strings: strings
+              onFocusPanelRequested: Qt.callLater(function() { catcher.forceActiveFocus() })
             }
           }
         }

@@ -10,6 +10,8 @@ Column {
   property var service: null
   property var strings: null
 
+  signal focusPanelRequested()
+
   property string activeTab: "playlists"
   property string searchTypeFilter: "all"
   property int cursorIndex: -1
@@ -313,6 +315,7 @@ Column {
     bar: root.bar
     service: root.service
     strings: root.strings
+    onFocusPanelRequested: root.focusPanelRequested()
   }
 
   // Drill-down detail view (Playlist / Artist / Album)
@@ -447,6 +450,7 @@ Column {
         playing: root.isCurrentTrack(modelData)
         playbackActive: !!(root.service && root.service.isPlaying)
         hasCursor: root.inDetail && root.cursorIndex === index
+        queued: !!(root.service && modelData && modelData.uri && String(modelData.uri) === root.service.lastQueuedUri)
         showQueueButton: true
         queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"
 
@@ -522,6 +526,7 @@ Column {
           pinUrlInput.focus = false
           pinNameInput.focus = false
           root.showPinForm = false
+          root.focusPanelRequested()
         }
       }
     }
@@ -578,6 +583,7 @@ Column {
           Keys.onEscapePressed: {
             focus = false
             root.showPinForm = false
+            root.focusPanelRequested()
           }
         }
 
@@ -592,6 +598,7 @@ Column {
           Keys.onEscapePressed: {
             focus = false
             root.showPinForm = false
+            root.focusPanelRequested()
           }
         }
 
@@ -620,6 +627,7 @@ Column {
               pinUrlInput.focus = false
               pinNameInput.focus = false
               root.showPinForm = false
+              root.focusPanelRequested()
             }
           }
 
@@ -743,8 +751,12 @@ Column {
         searchDebounce.stop()
         if (root.service && root.webAuthed) root.service.searchSpotify(text, root.searchTypeFilter, false)
         focus = false
+        root.focusPanelRequested()
       }
-      Keys.onEscapePressed: focus = false
+      Keys.onEscapePressed: {
+        focus = false
+        root.focusPanelRequested()
+      }
     }
 
     ButtonGroup {
@@ -832,6 +844,7 @@ Column {
         playing: isTrack ? root.isCurrentTrack(modelData) : root.isCurrentContext(modelData)
         playbackActive: !!(root.service && root.service.isPlaying)
         hasCursor: root.activeTab === "search" && !root.inDetail && root.cursorIndex === index
+        queued: isTrack && !!(root.service && modelData && modelData.uri && String(modelData.uri) === root.service.lastQueuedUri)
         showQueueButton: isTrack
         queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"
 
@@ -889,6 +902,18 @@ Column {
       bottomPadding: Style.space(12)
     }
 
+    PlainText {
+      width: parent.width
+      visible: !!(root.service && !root.service.libraryLoading && root.service.libraryItems.length === 0)
+      text: root.strings ? root.strings.t("browse.libraryEmpty") : "Nothing here yet"
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      horizontalAlignment: Text.AlignHCenter
+      topPadding: Style.space(12)
+      bottomPadding: Style.space(12)
+    }
+
     ListView {
       id: libraryList
       visible: !!(root.service && root.service.libraryItems.length > 0)
@@ -919,6 +944,7 @@ Column {
         playing: isTrack ? root.isCurrentTrack(modelData) : root.isCurrentContext(modelData)
         playbackActive: !!(root.service && root.service.isPlaying)
         hasCursor: root.activeTab === "library" && !root.inDetail && root.cursorIndex === index
+        queued: isTrack && !!(root.service && modelData && modelData.uri && String(modelData.uri) === root.service.lastQueuedUri)
         showQueueButton: isTrack
         queueTooltip: root.strings ? root.strings.t("queue.addToQueue") : "Add to queue"
 

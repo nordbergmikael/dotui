@@ -220,6 +220,34 @@ def default_soloist_data_dir() -> Path:
     return Path.home() / ".local" / "share" / "soloist"
 
 
+def default_soloist_state_dir() -> Path:
+    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
+    if xdg:
+        return Path(xdg) / "soloist"
+    return Path.home() / ".local" / "state" / "soloist"
+
+
+def copy_to_clipboard(text: str) -> bool:
+    """Copy a short string to the Wayland clipboard via wl-copy without blocking."""
+    clean = str(text or "")
+    if not clean or len(clean) > 2048:
+        return False
+    wl_copy = shutil.which("wl-copy")
+    if not wl_copy:
+        return False
+    try:
+        subprocess.Popen(
+            [wl_copy, "--", clean],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True
+    except OSError:
+        return False
+
+
 def discover_ws_endpoint(
     data_dir: str = "",
     ws_endpoint: str = "",
@@ -231,21 +259,28 @@ def discover_ws_endpoint(
             return None
         return (parsed[0], parsed[1], "override")
 
-    base = Path(os.path.expanduser(data_dir.strip())) if data_dir and data_dir.strip() else default_soloist_data_dir()
-    addr_file = base / "ws.addr"
-    port_file = base / "ws.port"
-    if not addr_file.is_file() or not port_file.is_file():
-        return None
-    try:
-        host = addr_file.read_text(encoding="utf-8").strip()
-        port_raw = port_file.read_text(encoding="utf-8").strip()
-        port = int(port_raw)
-    except (OSError, ValueError):
-        return None
+    if data_dir and data_dir.strip():
+        candidates = [Path(os.path.expanduser(data_dir.strip()))]
+    else:
+        data_path = default_soloist_data_dir()
+        state_path = default_soloist_state_dir()
+        candidates = [data_path] if state_path == data_path else [data_path, state_path]
 
-    if not is_loopback_host(host) or not (1 <= port <= 65535):
-        return None
-    return (host, port, str(base))
+    for base in candidates:
+        addr_file = base / "ws.addr"
+        port_file = base / "ws.port"
+        if not addr_file.is_file() or not port_file.is_file():
+            continue
+        try:
+            host = addr_file.read_text(encoding="utf-8").strip()
+            port_raw = port_file.read_text(encoding="utf-8").strip()
+            port = int(port_raw)
+        except (OSError, ValueError):
+            continue
+
+        if is_loopback_host(host) and (1 <= port <= 65535):
+            return (host, port, str(base))
+    return None
 
 
 def _pick_cover_url(covers: Any) -> str:
@@ -917,7 +952,15 @@ class DotuiBridge:
             self._auth.save_client_id(str(msg.get("clientId", "") or ""))
             return
 
+        if action == "copy_text":
+            copy_to_clipboard(str(msg.get("text", "") or ""))
+            return
+
         if action == "web_login":
+            cid = str(msg.get("clientId", "") or "").strip()
+            if cid and cid != self._auth.effective_client_id():
+                if not self._auth.save_client_id(cid):
+                    return
             try:
                 self._auth.start_login()
             except SpotifyAuthError as exc:
