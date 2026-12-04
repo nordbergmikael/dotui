@@ -431,6 +431,54 @@ class TestDotuiBridge(unittest.TestCase):
                 args = popen_mock.call_args.args[0]
                 self.assertEqual(args, ["/usr/bin/wl-copy", "--", "http://127.0.0.1:8888/callback"])
 
+    def test_relative_xdg_dirs_and_hyprland_sig_traversal_rejected(self) -> None:
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "rel/data", "XDG_STATE_HOME": "rel/state"}):
+            self.assertEqual(bridge.default_soloist_data_dir(), Path.home() / ".local" / "share" / "soloist")
+            self.assertEqual(bridge.default_soloist_state_dir(), Path.home() / ".local" / "state" / "soloist")
+
+        with mock.patch.dict(
+            os.environ,
+            {"XDG_RUNTIME_DIR": "/run/user/1000", "HYPRLAND_INSTANCE_SIGNATURE": "../../etc"},
+        ):
+            self.assertFalse(bridge.is_hyprland_session_locked())
+
+        with mock.patch.dict(
+            os.environ,
+            {"XDG_RUNTIME_DIR": "relative/runtime", "HYPRLAND_INSTANCE_SIGNATURE": "abc123"},
+        ):
+            self.assertFalse(bridge.is_hyprland_session_locked())
+
+    def test_discover_ws_rejects_symlinks_and_oversized_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "soloist"
+            base.mkdir()
+            outside = Path(tmp) / "outside"
+            outside.write_text("127.0.0.1\n", encoding="utf-8")
+            (base / "ws.addr").symlink_to(outside)
+            (base / "ws.port").write_text("9090\n", encoding="utf-8")
+            self.assertIsNone(bridge.discover_ws_endpoint(data_dir=str(base)))
+
+            (base / "ws.addr").unlink()
+            (base / "ws.addr").write_text("1" * 512, encoding="utf-8")
+            self.assertIsNone(bridge.discover_ws_endpoint(data_dir=str(base)))
+
+    def test_sanitize_https_url_web_configure_and_oversized_ws_ping(self) -> None:
+        self.assertEqual(bridge.sanitize_https_url("https://i.scdn.co/image/ok"), "https://i.scdn.co/image/ok")
+        self.assertEqual(bridge.sanitize_https_url("https://127.0.0.1/x"), "")
+        self.assertEqual(bridge.sanitize_https_url("https://localhost/x"), "")
+        self.assertEqual(bridge.sanitize_https_url("https://user:pass@i.scdn.co/x"), "")
+
+        b = bridge.DotuiBridge(emit=lambda _ev: None)
+        b.handle_action({"action": "web_configure", "clientId": "", "redirectPort": "not-a-number"})
+        b._web_pool.shutdown(wait=False)
+
+        ws = bridge.LoopbackWebSocketClient("127.0.0.1", 12345)
+        ws._sock = object()  # type: ignore[assignment]
+        # Ping frame (0x89) with 126-byte length indicator (126 -> 126 bytes) exceeds RFC 6455 125-byte cap
+        ws._recv_buf = bytearray([0x89, 126, 0x00, 126]) + bytearray(b"x" * 126)
+        with self.assertRaises(bridge.WebSocketError):
+            ws.recv_text()
+
 
 if __name__ == "__main__":
     unittest.main()

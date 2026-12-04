@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
@@ -95,6 +96,37 @@ class TestPinnedPlaylists(unittest.TestCase):
             b.handle_action({"action": "unpin_playlist", "playlistId": "37i9dQZF1DXcBWIGoYBM5M"})
             self.assertEqual(events[-1], {"event": "pinned_playlists", "data": {"items": []}})
             b._web_pool.shutdown(wait=False)
+
+    def test_rejects_symlinked_pinned_dir_and_relative_xdg(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = Path(tmp) / "shared"
+            shared.mkdir(mode=0o755)
+            os.chmod(shared, 0o755)
+            xdg = Path(tmp) / "xdg"
+            xdg.mkdir(mode=0o755)
+            (xdg / "dotui").symlink_to(shared)
+
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg)}):
+                store = pinned.PinnedPlaylistsStore()
+                with self.assertRaises(PermissionError):
+                    store.add("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M", title="Test")
+                self.assertEqual(store.list_items(), [])
+
+            self.assertEqual(stat.S_IMODE(os.stat(shared).st_mode), 0o755)
+            self.assertFalse((shared / "pinned.json").exists())
+
+            # Bridge unpin_playlist handles OSError without crashing
+            events: list[dict] = []
+            b = bridge.DotuiBridge(emit=lambda ev: events.append(ev))
+            b._pinned = store
+            b._pinned._items = [{"id": "37i9dQZF1DXcBWIGoYBM5M", "title": "Test"}]
+            b.handle_action({"action": "unpin_playlist", "playlistId": "37i9dQZF1DXcBWIGoYBM5M"})
+            self.assertEqual(events[-1]["event"], "pinned_playlists")
+            self.assertEqual(stat.S_IMODE(os.stat(shared).st_mode), 0o755)
+            b._web_pool.shutdown(wait=False)
+
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative/dir"}):
+            self.assertEqual(pinned.pinned_file_path(), Path.home() / ".config" / "dotui" / "pinned.json")
 
 
 if __name__ == "__main__":

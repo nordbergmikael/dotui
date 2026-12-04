@@ -195,6 +195,22 @@ class TestSpotifyApi(unittest.TestCase):
         with self.assertRaises(api.SpotifyApiError):
             client.save_track("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")
 
+    def test_sanitize_https_url_and_retry_after_clamping(self) -> None:
+        self.assertEqual(api._sanitize_https_url("https://i.scdn.co/image/abc"), "https://i.scdn.co/image/abc")
+        self.assertEqual(api._sanitize_https_url("https://127.0.0.1/img.png"), "")
+        self.assertEqual(api._sanitize_https_url("https://[::1]/img.png"), "")
+        self.assertEqual(api._sanitize_https_url("https://localhost/img.png"), "")
+        self.assertEqual(api._sanitize_https_url("https://user:pass@i.scdn.co/img.png"), "")
+
+        client_429 = api.SpotifyApiClient(
+            FakeAuth(),
+            http_fn=lambda _u, _t: (429, {"retry-after": "malicious\r\nheader"}, b"{}"),  # type: ignore[arg-type]
+        )
+        with self.assertRaises(api.SpotifyApiError) as ctx:
+            client_429.get_liked_tracks()
+        self.assertIn("5s", str(ctx.exception))
+        self.assertNotIn("malicious", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

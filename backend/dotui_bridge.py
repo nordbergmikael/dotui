@@ -16,6 +16,7 @@ import re
 import secrets
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -30,6 +31,7 @@ from urllib.parse import urlparse
 from audio_meter import PipeWireAudioMeter
 from pinned_playlists import PinnedPlaylistsStore, parse_playlist_input
 from prefs_store import PrefsStore
+from safe_fs import sanitize_https_url as _safe_https_url, xdg_base_dir
 from spotify_api import SpotifyApiClient, SpotifyApiError, SpotifyForbiddenError
 from spotify_auth import SpotifyAuthError, SpotifyAuthManager
 
@@ -140,11 +142,22 @@ def is_hyprland_monitors_locked(monitors: Any) -> bool:
 
 def is_hyprland_session_locked() -> bool:
     """Query Hyprland's local IPC socket for an active ext-session-lock-v1 lock."""
-    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if not sig or not runtime:
+    sig = (os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or "").strip()
+    runtime = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    if (
+        not sig
+        or not runtime
+        or "\x00" in sig
+        or "\x00" in runtime
+        or "/" in sig
+        or "\\" in sig
+        or sig in (".", "..")
+    ):
         return False
-    sock_path = Path(runtime) / "hypr" / sig / ".socket.sock"
+    runtime_path = Path(runtime)
+    if not runtime_path.is_absolute() or ".." in runtime_path.parts:
+        return False
+    sock_path = runtime_path / "hypr" / sig / ".socket.sock"
     if not sock_path.exists():
         return False
     try:
@@ -153,10 +166,15 @@ def is_hyprland_session_locked() -> bool:
             sock.connect(str(sock_path))
             sock.sendall(b"j/monitors")
             chunks: list[bytes] = []
+            total = 0
+            max_ipc_bytes = 1 * 1024 * 1024
             while True:
                 data = sock.recv(65536)
                 if not data:
                     break
+                total += len(data)
+                if total > max_ipc_bytes:
+                    return False
                 chunks.append(data)
         return is_hyprland_monitors_locked(json.loads(b"".join(chunks).decode("utf-8", errors="replace")))
     except (OSError, ValueError, json.JSONDecodeError):
@@ -175,15 +193,7 @@ def bound_text(value: Any, max_len: int = MAX_TEXT_LEN) -> str:
 
 
 def sanitize_https_url(value: Any) -> str:
-    if not isinstance(value, str):
-        return ""
-    url = value.strip()
-    if not url or len(url) > MAX_URL_LEN:
-        return ""
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc:
-        return ""
-    return url
+    return _safe_https_url(value, max_len=MAX_URL_LEN)
 
 
 def is_valid_spotify_uri(uri: Any) -> bool:
@@ -214,17 +224,11 @@ def parse_ws_endpoint(raw: str) -> tuple[str, int] | None:
 
 
 def default_soloist_data_dir() -> Path:
-    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
-    if xdg:
-        return Path(xdg) / "soloist"
-    return Path.home() / ".local" / "share" / "soloist"
+    return xdg_base_dir("XDG_DATA_HOME", ".local/share") / "soloist"
 
 
 def default_soloist_state_dir() -> Path:
-    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
-    if xdg:
-        return Path(xdg) / "soloist"
-    return Path.home() / ".local" / "state" / "soloist"
+    return xdg_base_dir("XDG_STATE_HOME", ".local/state") / "soloist"
 
 
 def copy_to_clipboard(text: str) -> bool:
@@ -248,6 +252,27 @@ def copy_to_clipboard(text: str) -> bool:
         return False
 
 
+def _read_small_regular_file(path: Path, max_bytes: int = 256) -> str | None:
+    fd = -1
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return None
+        raw = os.read(fd, max_bytes + 1)
+        if len(raw) > max_bytes:
+            return None
+        return raw.decode("utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def discover_ws_endpoint(
     data_dir: str = "",
     ws_endpoint: str = "",
@@ -267,15 +292,17 @@ def discover_ws_endpoint(
         candidates = [data_path] if state_path == data_path else [data_path, state_path]
 
     for base in candidates:
+        if base.is_symlink():
+            continue
         addr_file = base / "ws.addr"
         port_file = base / "ws.port"
-        if not addr_file.is_file() or not port_file.is_file():
+        host = _read_small_regular_file(addr_file, max_bytes=256)
+        port_raw = _read_small_regular_file(port_file, max_bytes=32)
+        if host is None or port_raw is None:
             continue
         try:
-            host = addr_file.read_text(encoding="utf-8").strip()
-            port_raw = port_file.read_text(encoding="utf-8").strip()
             port = int(port_raw)
-        except (OSError, ValueError):
+        except ValueError:
             continue
 
         if is_loopback_host(host) and (1 <= port <= 65535):
@@ -722,6 +749,8 @@ class LoopbackWebSocketClient:
             elif length == 127:
                 length = struct.unpack("!Q", self._read_exact(8))[0]
 
+            if opcode >= 0x8 and length > 125:
+                raise WebSocketError("Control frame payload too large")
             if length > MAX_FRAME_BYTES:
                 raise WebSocketError(f"Frame exceeds {MAX_FRAME_BYTES} bytes")
 
@@ -942,9 +971,13 @@ class DotuiBridge:
             return
 
         if action == "web_configure":
+            try:
+                redirect_port = int(msg.get("redirectPort") or 8888)
+            except (TypeError, ValueError):
+                redirect_port = 8888
             self._auth.configure(
                 client_id_override=str(msg.get("clientId", "") or ""),
-                redirect_port=int(msg.get("redirectPort") or 8888),
+                redirect_port=redirect_port,
             )
             return
 
@@ -988,12 +1021,18 @@ class DotuiBridge:
 
         if action == "unpin_playlist":
             pid = str(msg.get("playlistId") or "").strip()
-            self._pinned.remove(pid)
+            try:
+                self._pinned.remove(pid)
+            except OSError:
+                pass
             self.emit({"event": "pinned_playlists", "data": {"items": self._pinned.list_items()}})
             return
 
         if action == "save_prefs":
-            updated = self._prefs.update(msg.get("prefs"))
+            try:
+                updated = self._prefs.update(msg.get("prefs"))
+            except OSError:
+                updated = self._prefs.get_all()
             self.emit({"event": "prefs", "data": updated})
             return
 
@@ -1287,7 +1326,10 @@ class DotuiBridge:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(msg, dict):
-                    self.handle_action(msg)
+                    try:
+                        self.handle_action(msg)
+                    except Exception as exc:  # noqa: BLE001
+                        self.emit({"event": "command_error", "message": bound_text(str(exc), 200)})
         finally:
             self._stop.set()
             self._lock_wake.set()

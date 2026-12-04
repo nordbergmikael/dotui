@@ -8,14 +8,19 @@ Soloist can play it directly regardless of Web API Development Mode limits.
 
 from __future__ import annotations
 
-import json
-import os
 import re
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+from safe_fs import (
+    APP_DIR_NAME,
+    atomic_write_json,
+    read_json_nofollow,
+    sanitize_https_url as _safe_https_url,
+    xdg_base_dir,
+)
 
 MAX_PINNED_PLAYLISTS = 50
 MAX_TEXT_LEN = 160
@@ -26,9 +31,7 @@ SPOTIFY_URL_PATH_RE = re.compile(r"^(?:/intl-[a-zA-Z0-9_-]+)?/playlist/([A-Za-z0
 
 
 def pinned_file_path() -> Path:
-    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(xdg) if xdg else (Path.home() / ".config")
-    return base / "dotui" / "pinned.json"
+    return xdg_base_dir("XDG_CONFIG_HOME", ".config") / APP_DIR_NAME / "pinned.json"
 
 
 def _sanitize_text(value: Any, max_len: int = MAX_TEXT_LEN) -> str:
@@ -42,15 +45,7 @@ def _sanitize_text(value: Any, max_len: int = MAX_TEXT_LEN) -> str:
 
 
 def _sanitize_https_url(value: Any) -> str:
-    if not isinstance(value, str):
-        return ""
-    url = value.strip()
-    if not url or len(url) > MAX_URL_LEN:
-        return ""
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc:
-        return ""
-    return url
+    return _safe_https_url(value, max_len=MAX_URL_LEN)
 
 
 def parse_playlist_input(raw: Any) -> tuple[str, str] | None:
@@ -83,24 +78,7 @@ def parse_playlist_input(raw: Any) -> tuple[str, str] | None:
 
 
 def _atomic_write_json(path: Path, payload: Any, file_mode: int = 0o600, dir_mode: int = 0o700) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path.parent, dir_mode)
-    except OSError:
-        pass
-    fd, tmp_name = tempfile.mkstemp(prefix=".pinned-", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-            fh.write("\n")
-        os.chmod(tmp_name, file_mode)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic_write_json(path, payload, file_mode=file_mode, dir_mode=dir_mode, tmp_prefix=".pinned-")
 
 
 def _normalize_entry(obj: Any) -> dict[str, Any] | None:
@@ -140,12 +118,7 @@ class PinnedPlaylistsStore:
         self._load()
 
     def _load(self) -> None:
-        if not self._path.is_file():
-            return
-        try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
+        raw = read_json_nofollow(self._path)
         if not isinstance(raw, list):
             return
         seen: set[str] = set()
@@ -193,10 +166,11 @@ class PinnedPlaylistsStore:
         }
 
         with self._lock:
-            self._items = [it for it in self._items if it["id"] != pid]
-            self._items.insert(0, entry)
-            self._items = self._items[:MAX_PINNED_PLAYLISTS]
-            _atomic_write_json(self._path, self._items)
+            next_items = [it for it in self._items if it["id"] != pid]
+            next_items.insert(0, entry)
+            next_items = next_items[:MAX_PINNED_PLAYLISTS]
+            _atomic_write_json(self._path, next_items)
+            self._items = next_items
         return dict(entry)
 
     def remove(self, playlist_id: str) -> bool:
@@ -204,9 +178,9 @@ class PinnedPlaylistsStore:
         if not pid:
             return False
         with self._lock:
-            before = len(self._items)
-            self._items = [it for it in self._items if it["id"] != pid]
-            if len(self._items) == before:
+            next_items = [it for it in self._items if it["id"] != pid]
+            if len(next_items) == len(self._items):
                 return False
-            _atomic_write_json(self._path, self._items)
+            _atomic_write_json(self._path, next_items)
+            self._items = next_items
             return True

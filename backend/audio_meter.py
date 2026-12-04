@@ -12,14 +12,23 @@ import hashlib
 import json
 import math
 import os
+import re
+import secrets
 import shlex
 import shutil
+import stat
 import struct
 import subprocess
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable
+
+from safe_fs import (
+    APP_DIR_NAME,
+    atomic_write_bytes_in_dir_fd,
+    open_validated_app_dir,
+    xdg_base_dir,
+)
 
 _np_mod: Any = None
 _np_checked = False
@@ -274,10 +283,47 @@ class AudioAnalyzer:
         return self._snapshot()
 
 
+_PKG_LIB_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
+_PKG_DEFINE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_./+-]+)?$")
+_SAFE_EXACT_FLAGS = frozenset({"-pthread", "-fno-strict-aliasing", "-fno-strict-overflow", "-fwrapv"})
+
+
+def _filter_pkg_config_flags(flags: list[str]) -> list[str] | None:
+    """Allow only safe include/library/define flags from pkg-config."""
+    out: list[str] = []
+    for flag in flags:
+        if not flag or "\x00" in flag or flag.startswith("@"):
+            return None
+        if flag in _SAFE_EXACT_FLAGS:
+            out.append(flag)
+            continue
+        if flag.startswith(("-I", "-L")):
+            val = flag[2:]
+            if not val:
+                return None
+            p = Path(val)
+            if not p.is_absolute() or ".." in p.parts:
+                return None
+            out.append(flag)
+            continue
+        if flag.startswith("-l"):
+            val = flag[2:]
+            if not _PKG_LIB_RE.match(val):
+                return None
+            out.append(flag)
+            continue
+        if flag.startswith("-D"):
+            val = flag[2:]
+            if not _PKG_DEFINE_RE.match(val):
+                return None
+            out.append(flag)
+            continue
+        return None
+    return out
+
+
 def cached_meter_dir() -> Path:
-    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
-    base = Path(xdg) if xdg else (Path.home() / ".cache")
-    return base / "dotui"
+    return xdg_base_dir("XDG_CACHE_HOME", ".cache") / APP_DIR_NAME
 
 
 def find_ready_native_binary(
@@ -286,9 +332,19 @@ def find_ready_native_binary(
 ) -> Path | None:
     src = source_path or Path(__file__).resolve().with_name("dotui_meter.c")
     local_bin = src.with_name("dotui-meter")
-    if local_bin.is_file() and os.access(local_bin, os.X_OK):
+    try:
+        local_st = os.lstat(local_bin)
+    except OSError:
+        local_st = None
+    if (
+        local_st is not None
+        and stat.S_ISREG(local_st.st_mode)
+        and local_st.st_uid == os.geteuid()
+        and (local_st.st_mode & 0o022) == 0
+        and os.access(local_bin, os.X_OK)
+    ):
         try:
-            if not src.is_file() or local_bin.stat().st_mtime >= src.stat().st_mtime:
+            if not src.is_file() or local_st.st_mtime >= src.stat().st_mtime:
                 return local_bin
         except OSError:
             return local_bin
@@ -302,13 +358,53 @@ def find_ready_native_binary(
 
     cdir = cache_dir or cached_meter_dir()
     cached_bin = cdir / "dotui-meter"
-    hash_file = cdir / "dotui-meter.sha256"
-    if cached_bin.is_file() and os.access(cached_bin, os.X_OK) and hash_file.is_file():
-        try:
-            if hash_file.read_text(encoding="utf-8").strip() == src_hash:
+    try:
+        dir_fd = open_validated_app_dir(cached_bin, dir_mode=0o700, create=False)
+    except OSError:
+        return None
+    if dir_fd is None:
+        return None
+
+    euid = os.geteuid()
+    bin_fd = -1
+    hash_fd = -1
+    try:
+        bin_fd = os.open("dotui-meter", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        bin_st = os.fstat(bin_fd)
+        if (
+            not stat.S_ISREG(bin_st.st_mode)
+            or bin_st.st_uid != euid
+            or (bin_st.st_mode & 0o022) != 0
+            or (bin_st.st_mode & stat.S_IXUSR) == 0
+        ):
+            return None
+
+        hash_fd = os.open("dotui-meter.sha256", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        hash_st = os.fstat(hash_fd)
+        if (
+            not stat.S_ISREG(hash_st.st_mode)
+            or hash_st.st_uid != euid
+            or (hash_st.st_mode & 0o022) != 0
+        ):
+            return None
+        with os.fdopen(hash_fd, "r", encoding="utf-8") as fh:
+            hash_fd = -1
+            if fh.read().strip() == src_hash:
                 return cached_bin
-        except OSError:
-            pass
+    except OSError:
+        return None
+    finally:
+        if bin_fd >= 0:
+            try:
+                os.close(bin_fd)
+            except OSError:
+                pass
+        if hash_fd >= 0:
+            try:
+                os.close(hash_fd)
+            except OSError:
+                pass
+        os.close(dir_fd)
     return None
 
 
@@ -340,49 +436,88 @@ def ensure_native_meter_binary(
         )
         if flags_proc.returncode != 0:
             return None
-        pw_flags = shlex.split(flags_proc.stdout)
+        pw_flags = _filter_pkg_config_flags(shlex.split(flags_proc.stdout))
+        if pw_flags is None:
+            return None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
 
     cdir = cache_dir or cached_meter_dir()
     cached_bin = cdir / "dotui-meter"
-    hash_file = cdir / "dotui-meter.sha256"
-    tmp_path: str | None = None
     try:
-        cdir.mkdir(parents=True, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(prefix=".dotui-meter-", dir=str(cdir))
-        os.close(fd)
+        dir_fd = open_validated_app_dir(cached_bin, dir_mode=0o700, create=True)
+    except OSError:
+        return None
+    if dir_fd is None:
+        return None
+
+    tmp_name = ""
+    try:
+        for existing_name in ("dotui-meter", "dotui-meter.sha256"):
+            try:
+                ex_st = os.lstat(existing_name, dir_fd=dir_fd)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(ex_st.st_mode):
+                return None
+
+        tmp_fd = -1
+        for _ in range(32):
+            candidate = f".dotui-meter-{secrets.token_hex(8)}.tmp"
+            try:
+                tmp_fd = os.open(
+                    candidate,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=dir_fd,
+                )
+                tmp_name = candidate
+                break
+            except FileExistsError:
+                continue
+        if tmp_fd < 0:
+            return None
+        os.close(tmp_fd)
+
+        out_path = str(cdir.resolve(strict=True) / tmp_name)
         comp = subprocess.run(
-            [compiler, "-O2", "-Wall", "-Wextra", str(src), *pw_flags, "-lm", "-o", tmp_path],
+            [compiler, "-O2", "-Wall", "-Wextra", str(src), *pw_flags, "-lm", "-o", out_path],
             capture_output=True,
             timeout=20.0,
             check=False,
         )
         if comp.returncode != 0:
             return None
-        os.chmod(tmp_path, 0o755)
-        os.replace(tmp_path, cached_bin)
-        tmp_path = None
 
-        hfd, htmp = tempfile.mkstemp(prefix=".dotui-meter-hash-", dir=str(cdir))
+        bin_fd = os.open(tmp_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
         try:
-            with os.fdopen(hfd, "w", encoding="utf-8") as fh:
-                fh.write(src_hash + "\n")
-            os.replace(htmp, hash_file)
-        except Exception:
-            try:
-                os.unlink(htmp)
-            except OSError:
-                pass
+            bin_st = os.fstat(bin_fd)
+            if not stat.S_ISREG(bin_st.st_mode) or bin_st.st_uid != os.geteuid():
+                return None
+            os.fchmod(bin_fd, 0o700)
+        finally:
+            os.close(bin_fd)
+
+        os.replace(tmp_name, "dotui-meter", src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        tmp_name = ""
+
+        atomic_write_bytes_in_dir_fd(
+            dir_fd,
+            "dotui-meter.sha256",
+            (src_hash + "\n").encode("utf-8"),
+            file_mode=0o600,
+            tmp_prefix=".dotui-meter-hash-",
+        )
         return cached_bin
     except (OSError, subprocess.SubprocessError):
         return None
     finally:
-        if tmp_path:
+        if tmp_name:
             try:
-                os.unlink(tmp_path)
+                os.unlink(tmp_name, dir_fd=dir_fd)
             except OSError:
                 pass
+        os.close(dir_fd)
 
 
 class PipeWireAudioMeter:

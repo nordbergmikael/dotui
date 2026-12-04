@@ -19,6 +19,7 @@ import threading
 from typing import Any, Callable
 from urllib.parse import urlencode, urlparse
 
+from safe_fs import sanitize_https_url as _safe_https_url
 from spotify_auth import SpotifyAuthError, SpotifyAuthManager
 
 API_BASE = "https://api.spotify.com/v1"
@@ -54,15 +55,14 @@ def _bound_text(value: Any, max_len: int = MAX_TEXT_LEN) -> str:
 
 
 def _sanitize_https_url(value: Any) -> str:
-    if not isinstance(value, str):
-        return ""
-    url = value.strip()
-    if not url or len(url) > MAX_URL_LEN:
-        return ""
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc:
-        return ""
-    return url
+    return _safe_https_url(value, max_len=MAX_URL_LEN)
+
+
+def _safe_nonneg_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _pick_image(images: Any) -> str:
@@ -107,7 +107,7 @@ def normalize_track(obj: Any) -> dict[str, Any] | None:
         "artist": _bound_text(", ".join(artists)),
         "album": _bound_text(album_obj.get("name", "")),
         "artUrl": _pick_image(album_obj.get("images")),
-        "durationMs": max(0, int(obj.get("duration_ms") or 0)),
+        "durationMs": _safe_nonneg_int(obj.get("duration_ms")),
     }
 
 
@@ -156,7 +156,7 @@ def normalize_album(obj: Any) -> dict[str, Any] | None:
         "subtitle": _bound_text(", ".join(artists)),
         "artUrl": _pick_image(obj.get("images")),
         "releaseDate": _bound_text(obj.get("release_date", ""), 32),
-        "itemCount": max(0, int(obj.get("total_tracks") or 0)),
+        "itemCount": _safe_nonneg_int(obj.get("total_tracks")),
     }
 
 
@@ -312,8 +312,12 @@ class SpotifyApiClient:
             if status == 401 and attempt == 0:
                 continue
             if status == 429:
-                retry = headers.get("retry-after", "5")
-                raise SpotifyApiError(f"Rate limited by Spotify — retry in {retry}s")
+                raw_retry = headers.get("retry-after", "5")
+                try:
+                    retry_sec = max(1, min(3600, int(str(raw_retry).strip())))
+                except ValueError:
+                    retry_sec = 5
+                raise SpotifyApiError(f"Rate limited by Spotify — retry in {retry_sec}s")
             if status == 403:
                 raise SpotifyForbiddenError("Access restricted by Spotify API")
             if status == 404:

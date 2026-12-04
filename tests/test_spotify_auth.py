@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
@@ -88,6 +89,9 @@ class TestSpotifyAuth(unittest.TestCase):
             # Valid state exchanges code and writes 0600 tokens.json
             with urlopen(f"{redirect_uri}?state={state}&code=good_code", timeout=3) as resp:
                 self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
+                self.assertEqual(resp.headers.get("Referrer-Policy"), "no-referrer")
+                self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
 
             self.assertTrue(tok.is_file())
             mode = stat.S_IMODE(os.stat(tok).st_mode)
@@ -166,6 +170,83 @@ class TestSpotifyAuth(unittest.TestCase):
             self.assertEqual(results, ["acc_refreshed", "acc_refreshed"])
             self.assertEqual(refresh_calls, 1)
             self.assertTrue(mgr.status()["authenticated"])
+
+    def test_rejects_symlinked_config_and_state_dirs_and_relative_xdg(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            shared_cfg = Path(tmp) / "shared_cfg"
+            shared_cfg.mkdir(mode=0o755)
+            os.chmod(shared_cfg, 0o755)
+            xdg_cfg = Path(tmp) / "xdg_cfg"
+            xdg_cfg.mkdir(mode=0o755)
+            (xdg_cfg / "dotui").symlink_to(shared_cfg)
+
+            shared_state = Path(tmp) / "shared_state"
+            shared_state.mkdir(mode=0o755)
+            os.chmod(shared_state, 0o755)
+            xdg_state = Path(tmp) / "xdg_state"
+            xdg_state.mkdir(mode=0o755)
+            (xdg_state / "dotui").symlink_to(shared_state)
+
+            with mock.patch.dict(
+                os.environ,
+                {"XDG_CONFIG_HOME": str(xdg_cfg), "XDG_STATE_HOME": str(xdg_state)},
+            ):
+                mgr = auth.SpotifyAuthManager(
+                    opener=lambda _u: None,
+                    token_http_fn=lambda _u, _f: (200, {"access_token": "tok_new", "refresh_token": "ref_new"}),
+                )
+                self.assertFalse(mgr.save_client_id("a1b2c3d4e5f6g7h8i9j0"))
+                self.assertEqual(mgr.effective_client_id(), "")
+                self.assertEqual(stat.S_IMODE(os.stat(shared_cfg).st_mode), 0o755)
+                self.assertFalse((shared_cfg / "config.json").exists())
+
+                mgr._tokens = {
+                    "access_token": "old",
+                    "refresh_token": "ref",
+                    "expires_at": int(time.time()) - 10,
+                    "client_id": "a1b2c3d4e5f6g7h8i9j0",
+                }
+                with self.assertRaises(auth.SpotifyAuthError):
+                    mgr.get_access_token()
+                self.assertEqual(stat.S_IMODE(os.stat(shared_state).st_mode), 0o755)
+                self.assertFalse((shared_state / "tokens.json").exists())
+
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "rel/cfg", "XDG_STATE_HOME": "rel/state"}):
+            self.assertEqual(auth.config_file_path(), Path.home() / ".config" / "dotui" / "config.json")
+            self.assertEqual(auth.tokens_file_path(), Path.home() / ".local" / "state" / "dotui" / "tokens.json")
+
+    def test_token_http_rejects_redirects_and_bad_loaded_tokens(self) -> None:
+        class _RedirectResp:
+            status = 302
+
+            def read(self, _n: int = -1) -> bytes:
+                return b""
+
+        class _FakeConn:
+            def __init__(self, *_a, **_kw) -> None:
+                pass
+
+            def request(self, *_a, **_kw) -> None:
+                pass
+
+            def getresponse(self) -> _RedirectResp:
+                return _RedirectResp()
+
+            def close(self) -> None:
+                pass
+
+        with mock.patch("spotify_auth.http.client.HTTPSConnection", _FakeConn):
+            with self.assertRaises(auth.SpotifyAuthError) as ctx:
+                auth._default_token_http(auth.SPOTIFY_TOKEN_URL, {"grant_type": "refresh_token"})
+            self.assertIn("redirect", str(ctx.exception).lower())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.json"
+            tok = Path(tmp) / "tokens.json"
+            tok.write_text('{"access_token": "bad\\r\\nInjected: 1"}', encoding="utf-8")
+            os.chmod(tok, 0o600)
+            mgr = auth.SpotifyAuthManager(config_path=cfg, tokens_path=tok, opener=lambda _u: None)
+            self.assertFalse(mgr.status()["authenticated"])
 
 
 if __name__ == "__main__":

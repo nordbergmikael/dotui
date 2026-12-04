@@ -72,7 +72,7 @@ typedef struct {
 } MeterApp;
 
 static float amp_to_norm(float amp) {
-  if (amp <= 1e-6f) return 0.0f;
+  if (!isfinite(amp) || amp <= 1e-6f) return 0.0f;
   float db = 20.0f * log10f(amp);
   float norm = (db - DB_FLOOR) / (-DB_FLOOR);
   if (norm < 0.0f) return 0.0f;
@@ -270,10 +270,12 @@ static void emit_frame(MeterApp *app) {
   if (fflush(stdout) != 0 && app->loop) pw_main_loop_quit(app->loop);
 }
 
-static void feed_stereo_f32(MeterApp *app, const float *samples, int n_frames) {
-  for (int i = 0; i < n_frames; i++) {
+static void feed_stereo_f32(MeterApp *app, const float *samples, size_t n_frames) {
+  for (size_t i = 0; i < n_frames; i++) {
     float l = samples[i * 2];
     float r = samples[i * 2 + 1];
+    if (!isfinite(l)) l = 0.0f;
+    if (!isfinite(r)) r = 0.0f;
     float a = fmaxf(fabsf(l), fabsf(r));
     if (a > app->max_abs) app->max_abs = a;
 
@@ -300,9 +302,22 @@ static void on_process(void *userdata) {
     uint32_t maxsize = buf->datas[0].maxsize;
     uint32_t avail = (offset < maxsize) ? (maxsize - offset) : 0;
     uint32_t size = chunk->size < avail ? chunk->size : avail;
-    int n_frames = (int)(size / (sizeof(float) * 2));
+    size_t n_frames = (size_t)(size / (sizeof(float) * 2));
     if (n_frames > 0) {
-      feed_stereo_f32(app, (const float *)(base + offset), n_frames);
+      const uint8_t *src = base + offset;
+      if (((uintptr_t)src % sizeof(float)) == 0) {
+        feed_stereo_f32(app, (const float *)src, n_frames);
+      } else {
+        float aligned[512 * 2];
+        size_t pos = 0;
+        while (pos < n_frames) {
+          size_t chunk_frames = n_frames - pos;
+          if (chunk_frames > 512) chunk_frames = 512;
+          memcpy(aligned, src + pos * sizeof(float) * 2, chunk_frames * sizeof(float) * 2);
+          feed_stereo_f32(app, aligned, chunk_frames);
+          pos += chunk_frames;
+        }
+      }
     }
   }
   pw_stream_queue_buffer(app->stream, b);
@@ -329,7 +344,10 @@ static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *
   memset(&info, 0, sizeof(info));
   if (spa_format_audio_raw_parse(param, &info) < 0) return;
 
-  int rate = info.rate > 0 ? (int)info.rate : SAMPLE_RATE;
+  int rate = SAMPLE_RATE;
+  if (info.rate >= 8000u && info.rate <= 384000u) {
+    rate = (int)info.rate;
+  }
   if (rate != app->sample_rate) {
     init_dsp_tables(app, rate);
   }
@@ -395,7 +413,7 @@ static int run_stdin_test(MeterApp *app) {
   for (;;) {
     size_t got = fread(buf, sizeof(float) * 2, 2048, stdin);
     if (got == 0) break;
-    feed_stereo_f32(app, buf, (int)got);
+    feed_stereo_f32(app, buf, got);
   }
   if (app->accum_frames > 0) emit_frame(app);
   return 0;

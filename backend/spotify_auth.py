@@ -11,20 +11,27 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import http.client
 import json
 import os
 import re
 import secrets
+import ssl
 import subprocess
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import Request, urlopen
+
+from safe_fs import (
+    APP_DIR_NAME,
+    atomic_write_json,
+    read_json_nofollow,
+    safe_unlink,
+    xdg_base_dir,
+)
 
 SPOTIFY_AUTH_URL = "https://accounts.spotify.com/authorize"
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -47,15 +54,11 @@ class SpotifyAuthError(Exception):
 
 
 def config_file_path() -> Path:
-    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(xdg) if xdg else (Path.home() / ".config")
-    return base / "dotui" / "config.json"
+    return xdg_base_dir("XDG_CONFIG_HOME", ".config") / APP_DIR_NAME / "config.json"
 
 
 def tokens_file_path() -> Path:
-    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
-    base = Path(xdg) if xdg else (Path.home() / ".local" / "state")
-    return base / "dotui" / "tokens.json"
+    return xdg_base_dir("XDG_STATE_HOME", ".local/state") / APP_DIR_NAME / "tokens.json"
 
 
 def generate_code_verifier(length: int = 64) -> str:
@@ -69,59 +72,51 @@ def code_challenge_s256(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
-def _atomic_write_json(path: Path, data: dict[str, Any], file_mode: int, dir_mode: int = 0o755) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if dir_mode == 0o700:
-        try:
-            os.chmod(path.parent, 0o700)
-        except OSError:
-            pass
-    fd, tmp_name = tempfile.mkstemp(prefix=".dotui-", suffix=".tmp", dir=str(path.parent))
-    try:
-        os.chmod(tmp_name, file_mode)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+def _atomic_write_json(path: Path, data: dict[str, Any], file_mode: int, dir_mode: int = 0o700) -> None:
+    atomic_write_json(path, data, file_mode=file_mode, dir_mode=dir_mode, tmp_prefix=".dotui-", sort_keys=True)
 
 
 def _default_token_http(url: str, form_data: dict[str, str]) -> tuple[int, dict[str, Any]]:
     if url != SPOTIFY_TOKEN_URL:
         raise SpotifyAuthError("Refusing unexpected token URL")
     encoded = urlencode(form_data).encode("utf-8")
-    req = Request(
-        url,
-        data=encoded,
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-            "User-Agent": "DotUI/0.1",
-        },
-        method="POST",
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json",
+        "User-Agent": "DotUI/0.1",
+        "Content-Length": str(len(encoded)),
+    }
+    conn = http.client.HTTPSConnection(
+        "accounts.spotify.com",
+        443,
+        timeout=HTTP_TIMEOUT_SEC,
+        context=ssl.create_default_context(),
     )
     try:
-        with urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:
-            raw = resp.read(MAX_HTTP_BYTES + 1)
-            if len(raw) > MAX_HTTP_BYTES:
-                raise SpotifyAuthError("Token response exceeded size limit")
-            return resp.status, json.loads(raw.decode("utf-8"))
-    except HTTPError as exc:
-        raw = exc.read(MAX_HTTP_BYTES)
+        conn.request("POST", "/api/token", body=encoded, headers=headers)
+        resp = conn.getresponse()
+        status = resp.status
+        if 300 <= status < 400:
+            raise SpotifyAuthError(f"Refusing redirect on token endpoint (HTTP {status})")
+        raw = resp.read(MAX_HTTP_BYTES + 1)
+        if len(raw) > MAX_HTTP_BYTES:
+            raise SpotifyAuthError("Token response exceeded size limit")
         try:
             body = json.loads(raw.decode("utf-8", errors="replace"))
-        except json.JSONDecodeError:
-            body = {"error": f"http_{exc.code}"}
-        return exc.code, body
-    except URLError as exc:
-        raise SpotifyAuthError(f"Network error: {exc.reason}") from exc
+        except json.JSONDecodeError as exc:
+            if status == 200:
+                raise SpotifyAuthError("Invalid JSON from token endpoint") from exc
+            body = {"error": f"http_{status}"}
+        if not isinstance(body, dict):
+            body = {"error": f"http_{status}"}
+        return status, body
+    except (http.client.HTTPException, OSError) as exc:
+        raise SpotifyAuthError(f"Network error: {exc}") from exc
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
 
 
 def _default_opener(url: str) -> None:
@@ -172,12 +167,7 @@ class SpotifyAuthManager:
             self._on_status_change(self.status())
 
     def _load_config(self) -> None:
-        if not self._config_path.is_file():
-            return
-        try:
-            data = json.loads(self._config_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
+        data = read_json_nofollow(self._config_path)
         if not isinstance(data, dict):
             return
         cid = str(data.get("clientId", "") or "").strip()
@@ -188,13 +178,11 @@ class SpotifyAuthManager:
             self._redirect_port = port
 
     def _load_tokens(self) -> None:
-        if not self._tokens_path.is_file():
+        data = read_json_nofollow(self._tokens_path)
+        if not isinstance(data, dict):
             return
-        try:
-            data = json.loads(self._tokens_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
-        if isinstance(data, dict) and data.get("access_token"):
+        token = data.get("access_token")
+        if isinstance(token, str) and token and not re.search(r"[\s\x00-\x1f\x7f]", token):
             self._tokens = data
 
     def effective_client_id(self) -> str:
@@ -224,12 +212,10 @@ class SpotifyAuthManager:
                 self._error = "Invalid Spotify Client ID format"
                 self._emit_status()
                 return False
-            self._saved_client_id = cid
-            self._error = ""
             try:
                 _atomic_write_json(
                     self._config_path,
-                    {"clientId": self._saved_client_id, "redirectPort": self._redirect_port},
+                    {"clientId": cid, "redirectPort": self._redirect_port},
                     file_mode=0o600,
                     dir_mode=0o700,
                 )
@@ -237,6 +223,8 @@ class SpotifyAuthManager:
                 self._error = f"Failed to save config: {exc}"
                 self._emit_status()
                 return False
+            self._saved_client_id = cid
+            self._error = ""
         self._emit_status()
         return True
 
@@ -319,7 +307,14 @@ class SpotifyAuthManager:
                 got_code = (qs.get("code") or [""])[0]
                 got_error = (qs.get("error") or [""])[0]
 
-                if not got_state or got_state != manager._pending_state:
+                with manager._lock:
+                    pending_state = manager._pending_state
+                    if not got_state or not pending_state or not secrets.compare_digest(got_state, pending_state):
+                        state_ok = False
+                    else:
+                        manager._pending_state = ""
+                        state_ok = True
+                if not state_ok:
                     self._reply_html(400, "DotUI", "Invalid OAuth state. Please try signing in again.")
                     return
 
@@ -363,6 +358,11 @@ class SpotifyAuthManager:
                 self.send_response(status_code)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -447,9 +447,13 @@ class SpotifyAuthManager:
             "client_id": cid,
         }
         with self._lock:
+            try:
+                _atomic_write_json(self._tokens_path, tokens, file_mode=0o600, dir_mode=0o700)
+            except OSError as exc:
+                self._error = f"Failed to save tokens: {exc}"
+                raise SpotifyAuthError(self._error) from exc
             self._tokens = tokens
             self._error = ""
-            _atomic_write_json(self._tokens_path, tokens, file_mode=0o600, dir_mode=0o700)
 
     def get_access_token(self, force_refresh: bool = False, failed_token: str = "") -> str:
         with self._lock:
@@ -498,9 +502,13 @@ class SpotifyAuthManager:
                     "scope": str(body.get("scope") or self._tokens.get("scope") or SCOPES),
                     "client_id": cid,
                 }
+                try:
+                    _atomic_write_json(self._tokens_path, updated, file_mode=0o600, dir_mode=0o700)
+                except OSError as exc:
+                    self._error = f"Failed to save refreshed tokens: {exc}"
+                    raise SpotifyAuthError(self._error) from exc
                 self._tokens = updated
                 self._error = ""
-                _atomic_write_json(self._tokens_path, updated, file_mode=0o600, dir_mode=0o700)
                 return updated["access_token"]
 
     def logout(self) -> None:
@@ -508,9 +516,5 @@ class SpotifyAuthManager:
         with self._lock:
             self._tokens = {}
             self._error = ""
-            try:
-                if self._tokens_path.exists():
-                    self._tokens_path.unlink()
-            except OSError:
-                pass
+            safe_unlink(self._tokens_path)
         self._emit_status()

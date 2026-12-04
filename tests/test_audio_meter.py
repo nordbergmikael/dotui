@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
+import os
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
@@ -187,11 +192,82 @@ class TestAudioMeter(unittest.TestCase):
             proc = subprocess.run([str(built), "--fps", "25", "--stdin-test"], input=pcm, capture_output=True, check=True)
             self.assertGreaterEqual(len(proc.stdout.decode("utf-8").splitlines()), 1)
 
+            # Compiled binary handles NaN/Inf samples without emitting invalid JSON
+            nan_pcm = struct.pack("<ffff", float("nan"), float("inf"), float("-inf"), 0.5) * 1024
+            proc_nan = subprocess.run([str(built), "--fps", "25", "--stdin-test"], input=nan_pcm, capture_output=True, check=True)
+            nan_lines = [json.loads(l) for l in proc_nan.stdout.decode("utf-8").splitlines() if l.strip()]
+            self.assertGreaterEqual(len(nan_lines), 1)
+            self.assertTrue(all(math.isfinite(v) for v in nan_lines[-1]["data"]["bars"]))
+
             # Updating source invalidates cache and triggers rebuild
             src_copy.write_text(src_copy.read_text(encoding="utf-8") + "\n/* updated */\n", encoding="utf-8")
             self.assertIsNone(meter.find_ready_native_binary(source_path=src_copy, cache_dir=cache_dir))
             rebuilt = meter.ensure_native_meter_binary(source_path=src_copy, cache_dir=cache_dir)
             self.assertEqual(rebuilt, built)
+            self.assertEqual(stat.S_IMODE(os.stat(cache_dir).st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(os.stat(built).st_mode), 0o700)
+
+    def test_cached_meter_rejects_symlink_and_writable_binary_and_relative_xdg(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src_copy = tmp_path / "src" / "dotui_meter.c"
+            src_copy.parent.mkdir(parents=True, exist_ok=True)
+            src_copy.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            src_hash = hashlib.sha256(src_copy.read_bytes()).hexdigest()
+
+            shared = tmp_path / "shared"
+            shared.mkdir(mode=0o755)
+            os.chmod(shared, 0o755)
+            link_cache = tmp_path / "dotui"
+            link_cache.symlink_to(shared)
+
+            self.assertIsNone(meter.find_ready_native_binary(source_path=src_copy, cache_dir=link_cache))
+            self.assertIsNone(meter.ensure_native_meter_binary(source_path=src_copy, cache_dir=link_cache))
+            self.assertEqual(stat.S_IMODE(os.stat(shared).st_mode), 0o755)
+            self.assertFalse((shared / "dotui-meter").exists())
+
+            # Group/world-writable cached binary must not be executed
+            priv_cache = tmp_path / "priv_cache"
+            priv_cache.mkdir(mode=0o700)
+            fake_bin = priv_cache / "dotui-meter"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            os.chmod(fake_bin, 0o775)
+            (priv_cache / "dotui-meter.sha256").write_text(src_hash + "\n", encoding="utf-8")
+            self.assertIsNone(meter.find_ready_native_binary(source_path=src_copy, cache_dir=priv_cache))
+
+            # Symlinked cached binary must not be executed
+            fake_bin.unlink()
+            outside = tmp_path / "outside_bin"
+            outside.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            os.chmod(outside, 0o700)
+            fake_bin.symlink_to(outside)
+            self.assertIsNone(meter.find_ready_native_binary(source_path=src_copy, cache_dir=priv_cache))
+
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "relative/cache"}):
+            self.assertEqual(meter.cached_meter_dir(), Path.home() / ".cache" / "dotui")
+
+    def test_pkg_config_flag_filtering_and_local_bin_mode_check(self) -> None:
+        good = [
+            "-I/usr/include/pipewire-0.3",
+            "-I/usr/include/spa-0.2",
+            "-D_REENTRANT",
+            "-fno-strict-aliasing",
+            "-fno-strict-overflow",
+            "-lpipewire-0.3",
+        ]
+        self.assertEqual(meter._filter_pkg_config_flags(good), good)
+        self.assertIsNone(meter._filter_pkg_config_flags(["-fplugin=/tmp/evil.so"]))
+        self.assertIsNone(meter._filter_pkg_config_flags(["@/tmp/args"]))
+        self.assertIsNone(meter._filter_pkg_config_flags(["-I../relative"]))
+        self.assertIsNone(meter._filter_pkg_config_flags(["-Wl,--evil"]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "dotui_meter.c"
+            src.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            local_bin = Path(tmp) / "dotui-meter"
+            local_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            os.chmod(local_bin, 0o777)
+            self.assertIsNone(meter.find_ready_native_binary(source_path=src, cache_dir=Path(tmp) / "c"))
 
 
 if __name__ == "__main__":
